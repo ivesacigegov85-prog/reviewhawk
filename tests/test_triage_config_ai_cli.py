@@ -1,3 +1,4 @@
+import sys
 import io
 import json
 import os
@@ -48,7 +49,8 @@ class TestTriage(unittest.TestCase):
 
 
 class TestConfig(unittest.TestCase):
-    def test_load_toml(self):
+        @unittest.skipUnless(sys.version_info >= (3, 11), "tomllib requires Python 3.11+")
+     def test_load_toml(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "reviewhawk.toml"
             path.write_text(
