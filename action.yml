@@ -1,4 +1,4 @@
-name: "ReviewHawk"
+name: "ReviewHawk PR Review"
 description: "Heuristic PR review, risk scoring, and label suggestions for maintainers."
 author: "ReviewHawk contributors"
 branding:
