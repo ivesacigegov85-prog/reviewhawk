@@ -1,0 +1,55 @@
+# Example workflow: copy to .github/workflows/reviewhawk.yml in your repo.
+# Required permissions: pull-requests: write (comment + labels),
+# contents: read (checkout / diff). No other permissions are needed.
+name: ReviewHawk
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run ReviewHawk
+        id: reviewhawk
+        uses: ivesacigegov85-prog/reviewhawk@v0.1.0
+        with:
+          # Optional: enables AI review. Store the key as a repo secret.
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          fail-on: never
+
+      - name: Post or update PR comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MARKER="<!-- reviewhawk-report -->"
+          { echo "$MARKER"; cat "${{ steps.reviewhawk.outputs.report-path }}"; } > /tmp/comment.md
+          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
+            --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n 1)
+          if [ -n "$EXISTING" ]; then
+            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING" \
+              -F body=@/tmp/comment.md > /dev/null
+          else
+            gh pr comment "${{ github.event.pull_request.number }}" \
+              --repo "${{ github.repository }}" --body-file /tmp/comment.md
+          fi
+
+      - name: Apply suggested labels
+        if: steps.reviewhawk.outputs.labels != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IFS=',' read -ra LABELS <<< "${{ steps.reviewhawk.outputs.labels }}"
+          for label in "${LABELS[@]}"; do
+            gh label create "$label" --repo "${{ github.repository }}" \
+              --color "ededed" --force > /dev/null 2>&1 || true
+            gh pr edit "${{ github.event.pull_request.number }}" \
+              --repo "${{ github.repository }}" --add-label "$label" || true
+          done
