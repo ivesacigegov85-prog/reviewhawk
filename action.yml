@@ -1,0 +1,70 @@
+name: "ReviewHawk"
+description: "Heuristic PR review, risk scoring, and label suggestions for maintainers."
+author: "ReviewHawk contributors"
+branding:
+  icon: "eye"
+  color: "orange"
+
+inputs:
+  config:
+    description: "Path to reviewhawk.toml (optional)."
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail the job when risk reaches this level: never, medium, or high."
+    required: false
+    default: "never"
+  openai-api-key:
+    description: "Optional OpenAI API key enabling AI review. Pass via secrets."
+    required: false
+    default: ""
+
+outputs:
+  report-path:
+    description: "Path to the generated Markdown report."
+    value: ${{ steps.review.outputs.report-path }}
+  labels:
+    description: "Comma-separated suggested labels."
+    value: ${{ steps.review.outputs.labels }}
+  risk:
+    description: "Overall risk level: low, medium, or high."
+    value: ${{ steps.review.outputs.risk }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Fetch PR diff
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh pr diff "${{ github.event.pull_request.number }}" \
+          --repo "${{ github.repository }}" > /tmp/reviewhawk.patch
+
+    - name: Run ReviewHawk
+      id: review
+      shell: bash
+      env:
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+        REVIEWHWK_PATH: ${{ github.action_path }}
+      run: |
+        cd "$REVIEWHWK_PATH"
+        CONFIG_ARGS=()
+        if [ -n "${{ inputs.config }}" ]; then
+          CONFIG_ARGS=(--config "$GITHUB_WORKSPACE/${{ inputs.config }}")
+        fi
+        python -m reviewhawk review --diff /tmp/reviewhawk.patch \
+          --format markdown --output /tmp/reviewhawk-report.md \
+          --fail-on "${{ inputs.fail-on }}" "${CONFIG_ARGS[@]}" || STATUS=$?
+        python -m reviewhawk review --diff /tmp/reviewhawk.patch \
+          --format json --output /tmp/reviewhawk-report.json \
+          "${CONFIG_ARGS[@]}" > /dev/null
+        echo "report-path=/tmp/reviewhawk-report.md" >> "$GITHUB_OUTPUT"
+        echo "labels=$(python -c "import json;print(','.join(json.load(open('/tmp/reviewhawk-report.json'))['labels']))")" >> "$GITHUB_OUTPUT"
+        echo "risk=$(python -c "import json;print(json.load(open('/tmp/reviewhawk-report.json'))['risk']['level'])")" >> "$GITHUB_OUTPUT"
+        exit "${STATUS:-0}"

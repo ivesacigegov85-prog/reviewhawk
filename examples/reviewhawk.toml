@@ -1,0 +1,12 @@
+# Example ReviewHawk configuration. Copy to reviewhawk.toml in your
+# repository root and adjust. All fields are optional.
+
+[reviewhawk]
+max_line_length = 120
+large_pr_lines = 500
+ignore_paths = ["vendor/*", "*.min.js"]
+disabled_checks = []
+
+[reviewhawk.labels]
+needs_tests = "needs-tests"
+security_review = "security-review"

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reviewhawk"
+version = "0.1.0"
+description = "PR review automation for open-source maintainers: heuristic checks, risk scoring, label suggestions, issue triage, and optional AI review."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+keywords = ["code-review", "pull-request", "maintainer", "github-action", "automation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.scripts]
+reviewhawk = "reviewhawk.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ivesacigegov85-prog/reviewhawk"
+Issues = "https://github.com/ivesacigegov85-prog/reviewhawk/issues"
+
+[tool.setuptools]
+packages = ["reviewhawk"]
