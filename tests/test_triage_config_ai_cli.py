@@ -1,10 +1,10 @@
-import sys
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -35,13 +35,10 @@ class TestTriage(unittest.TestCase):
 
     def test_enhancement_docs_question(self):
         self.assertEqual(
-            classify_issue("Feature request: add support for CSV").label,
-            "enhancement")
-        self.assertEqual(
-            classify_issue("Typo in README documentation").label,
-            "documentation")
-        self.assertEqual(
-            classify_issue("How do I configure this?").label, "question")
+            classify_issue("Feature request: add support for CSV").label, "enhancement"
+        )
+        self.assertEqual(classify_issue("Typo in README documentation").label, "documentation")
+        self.assertEqual(classify_issue("How do I configure this?").label, "question")
 
     def test_no_match(self):
         r = classify_issue("Hello there")
@@ -58,7 +55,8 @@ class TestConfig(unittest.TestCase):
                 "ignore_paths = ['vendor/*']\n"
                 "disabled_checks = ['long-line']\n"
                 "[reviewhawk.labels]\nneeds_tests = 'tests-needed'\n",
-                encoding="utf-8")
+                encoding="utf-8",
+            )
             cfg = load_config(path)
         self.assertEqual(cfg.max_line_length, 80)
         self.assertTrue(cfg.is_ignored("vendor/lib.py"))
@@ -78,9 +76,7 @@ class TestAI(unittest.TestCase):
         self.assertIn("heuristics-only", result.note)
 
     def test_ai_success_mocked(self):
-        payload = json.dumps(
-            {"choices": [{"message": {"content": "- Looks risky."}}]}
-        ).encode()
+        payload = json.dumps({"choices": [{"message": {"content": "- Looks risky."}}]}).encode()
 
         class FakeResponse:
             def read(self):
@@ -92,11 +88,11 @@ class TestAI(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        env = {"OPENAI_API_KEY": "test-key-not-real",
-               "REVIEWHAWK_MODEL": "test-model"}
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch("urllib.request.urlopen",
-                           return_value=FakeResponse()) as mocked:
+        env = {"OPENAI_API_KEY": "test-key-not-real", "REVIEWHAWK_MODEL": "test-model"}
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch("urllib.request.urlopen", return_value=FakeResponse()) as mocked,
+        ):
             result = ai_review(PATCH)
         self.assertEqual(result.text, "- Looks risky.")
         request = mocked.call_args[0][0]
@@ -104,9 +100,10 @@ class TestAI(unittest.TestCase):
 
     def test_ai_error_fallback(self):
         env = {"OPENAI_API_KEY": "test-key-not-real"}
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch("urllib.request.urlopen",
-                           side_effect=OSError("boom")):
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch("urllib.request.urlopen", side_effect=OSError("boom")),
+        ):
             result = ai_review(PATCH)
         self.assertIsNone(result.text)
         self.assertIn("falling back", result.note)
@@ -115,9 +112,11 @@ class TestAI(unittest.TestCase):
 class TestCLI(unittest.TestCase):
     def run_cli(self, argv, stdin_text=None):
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {}, clear=True), \
-                mock.patch("sys.stdin", io.StringIO(stdin_text or "")), \
-                redirect_stdout(out):
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("sys.stdin", io.StringIO(stdin_text or "")),
+            redirect_stdout(out),
+        ):
             code = main(argv)
         return code, out.getvalue()
 
@@ -131,8 +130,7 @@ class TestCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             patch = Path(tmp) / "x.patch"
             patch.write_text(PATCH, encoding="utf-8")
-            code, out = self.run_cli(
-                ["review", "--diff", str(patch), "--format", "json"])
+            code, out = self.run_cli(["review", "--diff", str(patch), "--format", "json"])
         data = json.loads(out)
         self.assertEqual(code, 0)
         self.assertIn(data["risk"]["level"], ("low", "medium", "high"))
@@ -144,20 +142,20 @@ class TestCLI(unittest.TestCase):
             patch.write_text(PATCH, encoding="utf-8")
             report = Path(tmp) / "report.md"
             code, _ = self.run_cli(
-                ["review", "--diff", str(patch), "--output", str(report),
-                 "--fail-on", "medium"])
+                ["review", "--diff", str(patch), "--output", str(report), "--fail-on", "medium"]
+            )
             self.assertTrue(report.is_file())
         # debug-print (10) + missing-tests (15) = 25 -> medium -> exit 1
         self.assertEqual(code, 1)
 
     def test_missing_diff_exit_2(self):
-        code, _ = self.run_cli(["review", "--diff", "/nope/missing.patch"])
+        with redirect_stderr(io.StringIO()) as err:
+            code, _ = self.run_cli(["review", "--diff", "/nope/missing.patch"])
+        self.assertIn("cannot read diff", err.getvalue())
         self.assertEqual(code, 2)
 
     def test_triage_cli(self):
-        code, out = self.run_cli(
-            ["triage", "--title", "Bug: crash on save",
-             "--format", "json"])
+        code, out = self.run_cli(["triage", "--title", "Bug: crash on save", "--format", "json"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["label"], "bug")
 

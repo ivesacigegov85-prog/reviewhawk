@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a regression, false positive or incorrect result with a sanitized example.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Please report vulnerabilities privately via [SECURITY.md](https://github.com/ivesacigegov85-prog/reviewhawk/security/policy). Never include keys or private diffs."
+  - type: input
+    id: version
+    attributes:
+      label: ReviewHawk version or commit
+      placeholder: "v0.1.1"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Python version, OS or Actions runner
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal, synthetic patch and your command or workflow.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the relevant check ID or exit status if available.
+    validations:
+      required: true

@@ -28,25 +28,27 @@ class TestChecks(unittest.TestCase):
         self.assertIn("todo-marker", ids)
 
     def test_debug_prints(self):
-        for line in ['print("hi")', "console.log(x);", "debugger;",
-                     "pdb.set_trace()", "breakpoint()"]:
+        for line in [
+            'print("hi")',
+            "console.log(x);",
+            "debugger;",
+            "pdb.set_trace()",
+            "breakpoint()",
+        ]:
             ids = check_ids(diff_for("src/a.py", [line]))
             self.assertIn("debug-print", ids, line)
 
     def test_possible_secret_redacted(self):
         secret = "sk-1234567890abcdefghijklmnop"
-        files = parse_unified_diff(
-            diff_for("src/a.py", [f'api_key = "{secret}"']))
+        files = parse_unified_diff(diff_for("src/a.py", [f'api_key = "{secret}"']))
         findings = run_checks(files, Config())
-        secret_findings = [f for f in findings
-                           if f.check_id == "possible-secret"]
+        secret_findings = [f for f in findings if f.check_id == "possible-secret"]
         self.assertEqual(len(secret_findings), 1)
         self.assertNotIn(secret, secret_findings[0].message)
         self.assertEqual(secret_findings[0].severity, "error")
 
     def test_placeholder_secret_ignored(self):
-        ids = check_ids(diff_for(
-            "src/a.py", ['api_key = "your_api_key_here_123"']))
+        ids = check_ids(diff_for("src/a.py", ['api_key = "your_api_key_here_123"']))
         self.assertNotIn("possible-secret", ids)
 
     def test_long_line(self):
@@ -63,18 +65,15 @@ class TestChecks(unittest.TestCase):
         self.assertIn("missing-tests", ids)
 
     def test_no_missing_tests_when_tests_changed(self):
-        text = (diff_for("src/a.py", ["a = 1"])
-                + diff_for("tests/test_a.py", ["def test_a(): pass"]))
+        text = diff_for("src/a.py", ["a = 1"]) + diff_for("tests/test_a.py", ["def test_a(): pass"])
         self.assertNotIn("missing-tests", check_ids(text))
 
     def test_deleted_tests(self):
-        ids = check_ids(diff_for("tests/test_a.py",
-                                 ["def test_a(): pass"], deleted=True))
+        ids = check_ids(diff_for("tests/test_a.py", ["def test_a(): pass"], deleted=True))
         self.assertIn("deleted-tests", ids)
 
     def test_disabled_check_and_ignore_path(self):
-        cfg = Config(disabled_checks={"todo-marker"},
-                     ignore_paths=["vendor/*"])
+        cfg = Config(disabled_checks={"todo-marker"}, ignore_paths=["vendor/*"])
         ids = check_ids(diff_for("src/a.py", ["# TODO x"]), cfg)
         self.assertNotIn("todo-marker", ids)
         ids = check_ids(diff_for("vendor/lib.py", ['print("x")']), cfg)

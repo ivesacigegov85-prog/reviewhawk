@@ -73,8 +73,7 @@ def score_pr(files: list[FileDiff], findings: list[Finding]) -> RiskScore:
 
     per_file = [
         FileScore(path, pts, _level(pts), per_file_reasons[path])
-        for path, pts in sorted(per_file_points.items(),
-                                key=lambda kv: -kv[1])
+        for path, pts in sorted(per_file_points.items(), key=lambda kv: -kv[1])
         if pts > 0
     ]
     return RiskScore(total, _level(total), reasons, per_file)

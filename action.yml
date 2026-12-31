@@ -34,37 +34,32 @@ runs:
   using: "composite"
   steps:
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.12"
 
     - name: Fetch PR diff
+      id: diff
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
-        gh pr diff "${{ github.event.pull_request.number }}" \
-          --repo "${{ github.repository }}" > /tmp/reviewhawk.patch
+        set -euo pipefail
+        directory=$(mktemp -d "$RUNNER_TEMP/reviewhawk.XXXXXXXX")
+        gh pr diff "$PR_NUMBER" --repo "$GH_REPO" > "$directory/reviewhawk.patch"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
 
     - name: Run ReviewHawk
       id: review
       shell: bash
       env:
         OPENAI_API_KEY: ${{ inputs.openai-api-key }}
-        REVIEWHWK_PATH: ${{ github.action_path }}
+        REVIEW_DIR: ${{ steps.diff.outputs.directory }}
+        REVIEW_CONFIG: ${{ inputs.config }}
+        REVIEW_FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        cd "$REVIEWHWK_PATH"
-        CONFIG_ARGS=()
-        if [ -n "${{ inputs.config }}" ]; then
-          CONFIG_ARGS=(--config "$GITHUB_WORKSPACE/${{ inputs.config }}")
-        fi
-        python -m reviewhawk review --diff /tmp/reviewhawk.patch \
-          --format markdown --output /tmp/reviewhawk-report.md \
-          --fail-on "${{ inputs.fail-on }}" "${CONFIG_ARGS[@]}" || STATUS=$?
-        python -m reviewhawk review --diff /tmp/reviewhawk.patch \
-          --format json --output /tmp/reviewhawk-report.json \
-          "${CONFIG_ARGS[@]}" > /dev/null
-        echo "report-path=/tmp/reviewhawk-report.md" >> "$GITHUB_OUTPUT"
-        echo "labels=$(python -c "import json;print(','.join(json.load(open('/tmp/reviewhawk-report.json'))['labels']))")" >> "$GITHUB_OUTPUT"
-        echo "risk=$(python -c "import json;print(json.load(open('/tmp/reviewhawk-report.json'))['risk']['level'])")" >> "$GITHUB_OUTPUT"
-        exit "${STATUS:-0}"
+        set -euo pipefail
+        cd "$GITHUB_ACTION_PATH"
+        python -m reviewhawk.action

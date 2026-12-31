@@ -1,144 +1,129 @@
-# ReviewHawk 🦅
+# ReviewHawk
 
-![CI](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml/badge.svg)
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+[![CI on main](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-ReviewHawk-f97316?logo=github)](https://github.com/marketplace/actions/reviewhawk-pr-review)
+[![Latest release](https://img.shields.io/github/v/release/ivesacigegov85-prog/reviewhawk)](https://github.com/ivesacigegov85-prog/reviewhawk/releases/latest)
+[![MIT license](https://img.shields.io/badge/license-MIT-16855b)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-356fa0?logo=python&logoColor=white)](docs/usage.md)
 
-**PR review automation for open-source maintainers.** ReviewHawk reads a
-pull request diff and produces a structured first-pass review: heuristic
-checks, a risk score with reasons, suggested labels, and — optionally —
-an AI review. It is designed to save maintainers triage time, not to
-replace human judgment.
+**ReviewHawk turns a pull request diff into a short, explainable review so maintainers can decide where to look first.**
 
-The core is **Python 3.10+ standard library only**: no pip installs are
-needed to run the CLI or the test suite.
+[Try it locally](#local-cli) · [GitHub Actions](#github-actions) · [Sample report](examples/sample-report.md) · [中文](README.zh-CN.md)
 
-> Status: early release (0.1.0). The heuristic engine, CLI, and GitHub
-> Action work today; expect rough edges and please file issues.
+## What you get
 
-## Features
+- **Eight checks** for forgotten debug statements, possible credentials, test gaps, oversized changes and more.
+- **Risk by file and PR** with a reason for every point and an optional CI gate.
+- **Suggested labels** for change size, test needs, security review, dependencies, documentation and CI.
+- **Markdown for people and JSON for tools**, generated from unified diffs.
+- **Issue triage** with keyword scores and confidence, available in the CLI.
+- **Optional AI review** through a compatible chat completions endpoint. The default review runs locally with the Python standard library.
 
-- **Unified diff parser** — files, hunks, added/removed lines with line
-  numbers, binary-file and rename detection.
-- **Heuristic checks** on added lines:
-  - TODO/FIXME/HACK markers
-  - leftover debug output (`print`, `console.log`, `debugger`, `pdb`)
-  - possible hardcoded secrets (location only — values are never echoed)
-  - very long lines, oversized PRs
-  - source changes without test changes, deleted test files
-- **Risk scoring** per file and overall (low/medium/high), every point
-  explained.
-- **Label suggestions** — `size/S|M|L|XL`, `needs-tests`,
-  `security-review`, `documentation`, `dependencies`, `ci`.
-- **Optional AI review** via any OpenAI-compatible chat completions
-  endpoint. Without a key, everything runs fully offline; API failures
-  fall back to heuristics with a note in the report.
-- **Issue triage** — keyword classification into `bug`, `enhancement`,
-  `documentation`, `question`, or `security`, with a confidence score.
-- **GitHub Action** — posts/updates one PR comment and applies the
-  suggested labels.
+## GitHub Actions
 
-## Quick start
+Open [ReviewHawk PR Review on Marketplace](https://github.com/marketplace/actions/reviewhawk-pr-review)
+and add this file at `.github/workflows/reviewhawk.yml` in your repository. Open a pull request and read the job summary.
+
+```yaml
+name: ReviewHawk
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: ivesacigegov85-prog/reviewhawk@v0.1.1
+        id: review
+        with:
+          fail-on: never
+      - name: Show the review
+        if: always() && steps.review.outputs.report-path != ''
+        env:
+          REPORT: ${{ steps.review.outputs.report-path }}
+        run: cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
+```
+
+The Action exposes `report-path`, `risk` and `labels`. It does not post to the PR itself.
+For a single updated comment and label automation, see the
+[write-enabled example](examples/reviewhawk.yml). Read [the permissions guide](docs/usage.md#run-on-github)
+before enabling it.
+
+## Local CLI
 
 ```bash
 git clone https://github.com/ivesacigegov85-prog/reviewhawk.git
 cd reviewhawk
-
-# Review a patch file (Markdown report to stdout)
-python -m reviewhawk review --diff examples/sample.patch
-
-# Or pipe a diff from git
-git diff main...HEAD | python -m reviewhawk review --diff -
-
-# JSON output for tooling
-python -m reviewhawk review --diff change.patch --format json
-
-# Classify an issue
-python -m reviewhawk triage --title "Crash on save" --body "Traceback attached"
+python -m reviewhawk review --diff examples/sample.patch --no-ai
+git diff --no-color main...HEAD | python -m reviewhawk review --diff - --format json --no-ai
+python -m reviewhawk triage --title "Crash when saving a draft" --format json
 ```
 
-See [`examples/sample-report.md`](examples/sample-report.md) for the
-report generated from [`examples/sample.patch`](examples/sample.patch).
+Use Python 3.10+ to run directly from source, or `python -m pip install .` to install the
+`reviewhawk` command. Python 3.11+ supports TOML configuration.
 
-## GitHub Action
+## Example output
 
-Copy [`examples/reviewhawk.yml`](examples/reviewhawk.yml) to
-`.github/workflows/reviewhawk.yml` in your repository. It runs on every
-pull request, posts (or updates) a single ReviewHawk comment, and
-applies the suggested labels.
+An excerpt from the [sample report](examples/sample-report.md) for [this patch](examples/sample.patch) follows.
 
-Required permissions: `contents: read`, `pull-requests: write`.
+> **Risk** 🔴 high (73 points)\
+> **Files changed** 3 (+6 / -0)\
+> **Suggested labels** `size/S`, `needs-tests`, `security-review`
+>
+> - ⚠️ **debug-print** in `src/auth.py` at line 12
+> - 🚨 **possible-secret** in `src/auth.py` at line 13, value redacted
+> - ⚠️ **missing-tests** for the source change
 
-To enable the AI review, add an `OPENAI_API_KEY` repository secret; the
-workflow passes it through. Without the secret, the action runs in
-heuristics-only mode.
-
-## CLI reference
-
-```
-python -m reviewhawk review --diff <path|-> [--format markdown|json]
-                            [--output <path>] [--config <path>]
-                            [--no-ai] [--fail-on never|medium|high]
-python -m reviewhawk triage --title <text> [--body <text>]
-                            [--format text|json]
-```
-
-Exit codes: `0` success, `1` risk met the `--fail-on` threshold,
-`2` usage or I/O error.
+The [scoring walkthrough](docs/architecture.md#worked-example) explains where all 73 points came from.
 
 ## Configuration
 
-Optional `reviewhawk.toml` in the repository root:
+Save a `reviewhawk.toml` in your working directory or pass `--config path/to/file.toml`.
+In Actions, check out the file and pass its relative path through the `config` input.
 
 ```toml
 [reviewhawk]
-max_line_length = 120
-large_pr_lines = 500
+max_line_length = 100
+large_pr_lines = 400
 ignore_paths = ["vendor/*", "*.min.js"]
-disabled_checks = ["long-line"]
 
 [reviewhawk.labels]
 needs_tests = "tests-needed"
-security_review = "security-review"
 ```
 
-Check IDs: `todo-marker`, `debug-print`, `possible-secret`,
-`long-line`, `large-pr`, `missing-tests`, `deleted-tests`,
-`binary-file`.
+See the [configuration reference](docs/configuration.md) for check IDs, exact thresholds,
+label overrides and optional provider settings.
 
-## AI review mode
+## FAQ
 
-Set environment variables (never commit keys):
+**Can I use it without an API key?**\
+Yes. Leave the Action's `openai-api-key` input empty. In the CLI, `--no-ai` overrides an inherited key.
+Enabling AI sends up to 60,000 characters of raw diff to the provider, including ignored paths.
+Read [the security policy](SECURITY.md) first.
 
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | Enables AI review | unset (offline mode) |
-| `REVIEWHAWK_MODEL` | Model name | `gpt-4o-mini` |
-| `OPENAI_BASE_URL` | OpenAI-compatible base URL | `https://api.openai.com/v1` |
+**Will a high score block merging?**\
+The default gate is `never`. Use `--fail-on medium` or `--fail-on high` to exit with code 1 at
+the chosen threshold. The Action accepts the corresponding `fail-on` input.
+Your branch rules determine whether a failing check blocks a merge.
 
-The diff (truncated at 60k characters) is sent to the endpoint you
-configure. If the call fails for any reason, the report notes it and
-falls back to heuristics only.
+**Does a green result mean the code is safe?**\
+No. These are heuristics over a diff. Keep your tests and human review in place.
 
-## Development
+**Why is there no comment on a forked PR?**\
+The starter workflow only writes a job summary. The optional publishing example skips writes
+on fork and Dependabot events to work with read-only tokens.
 
-```bash
-python -m unittest discover -s tests -v
-```
+## Documentation and contributions
 
-## Roadmap
+[Usage and exit codes](docs/usage.md) · [Configuration](docs/configuration.md) ·
+[Architecture](docs/architecture.md) · [Development and releases](docs/development.md)
 
-- [ ] Inline review comments on specific lines (GitHub reviews API)
-- [ ] Per-language check packs (Go, Rust, TypeScript)
-- [ ] Configurable risk weights
-- [ ] Issue triage as a GitHub Action mode
-- [ ] SARIF output for code-scanning dashboards
+Found a false positive? Share a small, sanitized patch in a
+[bug report](https://github.com/ivesacigegov85-prog/reviewhawk/issues/new/choose).
+Read [Contributing](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Report security concerns [privately](SECURITY.md).
 
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports, check ideas, and
-false-positive examples are especially welcome.
-
-## License
-
-[MIT](LICENSE)
+[Changelog](CHANGELOG.md) · [MIT license](LICENSE)

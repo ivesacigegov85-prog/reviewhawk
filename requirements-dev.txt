@@ -1,0 +1,5 @@
+# Developer tools only. The package has no runtime dependencies.
+coverage==7.18.1
+mypy==2.5.0
+ruff==0.17.8
+build==1.6.1
