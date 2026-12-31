@@ -4,6 +4,33 @@ All notable changes to ReviewHawk are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/);
 versioning follows [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Guides for setup, scoring, configuration, development and releases.
+- Issue forms, pull request and release templates, and conduct and security policies.
+- Offline regression tests, a six-version CI matrix, a wheel installation check,
+  and an 80% minimum for combined line and branch coverage.
+
+### Changed
+
+- Share one analysis between the Markdown and JSON outputs of the Action.
+- Read the package version from one source, aligned with the latest Marketplace tag.
+- Update the example workflow to v0.1.1. Make remote review opt-in in the example
+  and skip publication on read-only fork and Dependabot events.
+
+### Fixed
+
+- Report malformed configuration as a CLI error and handle non-text provider responses.
+- Use job-specific report files and validate single-line Action outputs.
+
+## [0.1.1](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.1.1) - 2026-12-14
+
+### Changed
+
+- Renamed the Action to **ReviewHawk PR Review** and added the repository review workflow.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

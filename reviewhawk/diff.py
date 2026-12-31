@@ -112,10 +112,10 @@ def parse_unified_diff(text: str) -> list[FileDiff]:
             current.new_path = None
         elif line.startswith("rename from "):
             current.is_rename = True
-            current.old_path = line[len("rename from "):].strip()
+            current.old_path = line[len("rename from ") :].strip()
         elif line.startswith("rename to "):
             current.is_rename = True
-            current.new_path = line[len("rename to "):].strip()
+            current.new_path = line[len("rename to ") :].strip()
         elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
             current.is_binary = True
         elif line.startswith("--- "):
@@ -141,14 +141,10 @@ def parse_unified_diff(text: str) -> list[FileDiff]:
                 old_lineno = hunk.old_start
                 new_lineno = hunk.new_start
             elif hunk is not None and line.startswith("+"):
-                hunk.changes.append(
-                    LineChange("add", line[1:], new_lineno=new_lineno)
-                )
+                hunk.changes.append(LineChange("add", line[1:], new_lineno=new_lineno))
                 new_lineno += 1
             elif hunk is not None and line.startswith("-"):
-                hunk.changes.append(
-                    LineChange("remove", line[1:], old_lineno=old_lineno)
-                )
+                hunk.changes.append(LineChange("remove", line[1:], old_lineno=old_lineno))
                 old_lineno += 1
             elif hunk is not None and (line.startswith(" ") or line == ""):
                 old_lineno += 1

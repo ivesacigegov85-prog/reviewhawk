@@ -1,0 +1,218 @@
+"""Exercise the public command, report snapshots and composite adapter offline."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import runpy
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from reviewhawk import __version__
+from reviewhawk.action import run
+from reviewhawk.ai import AIReview, ai_review
+from reviewhawk.cli import main
+from reviewhawk.config import load_config
+from reviewhawk.diff import parse_unified_diff
+from reviewhawk.engine import ReviewError, analyze
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+SAMPLE = (EXAMPLES / "sample.patch").read_text(encoding="utf-8")
+
+
+def invoke(*args: str, stdin: str = "") -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        patch("sys.stdin", io.StringIO(stdin)),
+        patch.dict(os.environ, {"OPENAI_API_KEY": ""}),
+        redirect_stdout(out),
+        redirect_stderr(err),
+    ):
+        status = main(list(args))
+    return status, out.getvalue(), err.getvalue()
+
+
+class TestCommands(unittest.TestCase):
+    def test_module_entry_point(self) -> None:
+        out = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["reviewhawk", "--version"]),
+            redirect_stdout(out),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            runpy.run_module("reviewhawk", run_name="__main__")
+        self.assertEqual(raised.exception.code, 0)
+        self.assertEqual(out.getvalue(), f"reviewhawk {__version__}\n")
+
+    def test_markdown_matches_public_example_even_when_gated(self) -> None:
+        status, out, err = invoke("review", "--diff", "-", "--fail-on", "high", stdin=SAMPLE)
+        self.assertEqual((status, err), (1, ""))
+        self.assertEqual(out, (EXAMPLES / "sample-report.md").read_text(encoding="utf-8"))
+
+    def test_json_no_ai_and_stable_output(self) -> None:
+        with patch("reviewhawk.engine.ai_review") as completion:
+            status, out, err = invoke(
+                "review", "--diff", "-", "--format", "json", "--no-ai", stdin=SAMPLE
+            )
+        completion.assert_not_called()
+        self.assertEqual((status, err), (0, ""))
+        report = json.loads(out)
+        self.assertEqual(report["risk"]["points"], 73)
+        self.assertEqual(report["labels"], ["size/S", "needs-tests", "security-review"])
+        self.assertEqual(report["files"][0]["additions"], 4)
+        self.assertIsNone(report["ai_review"])
+        self.assertTrue(out.endswith("\n"))
+        self.assertNotIn("1234567890abcdefghij", out)
+
+    def test_empty_diff_and_no_findings(self) -> None:
+        status, out, _ = invoke("review", "--diff", "-", "--fail-on", "medium")
+        self.assertEqual(status, 0)
+        self.assertIn("No heuristic findings", out)
+        self.assertNotIn("Riskiest files", out)
+
+    def test_triage_human_output(self) -> None:
+        self.assertEqual(
+            invoke("triage", "--title", "Crash"), (0, "label: bug\nconfidence: 1.000\n", "")
+        )
+
+    def test_output_directory_is_an_io_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            status, out, err = invoke("review", "--diff", "-", "--output", tmp)
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("cannot write output", err)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "Python 3.10 ignores TOML")
+    def test_invalid_configs_report_an_error_without_echoing_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reviewhawk.toml"
+            for value in (
+                "[bad",
+                "reviewhawk = 1",
+                "labels = 1",
+                'ignore_paths = "*.py"',
+                'large_pr_lines = "private"',
+            ):
+                with self.subTest(value=value):
+                    path.write_text(value, encoding="utf-8")
+                    status, out, err = invoke("review", "--diff", "-", "--config", str(path))
+                    self.assertEqual((status, out), (2, ""))
+                    self.assertIn("cannot read config", err)
+                    self.assertNotIn("private", err)
+                    self.assertNotIn("Traceback", err)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "Python 3.10 ignores TOML")
+    def test_root_toml_and_unknown_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reviewhawk.toml"
+            path.write_text('large_pr_lines = 2\n[labels]\nunknown = "x"\n', encoding="utf-8")
+            config = load_config(path)
+        self.assertEqual(config.large_pr_lines, 2)
+        self.assertNotIn("unknown", config.labels)
+
+    def test_python_310_defaults(self) -> None:
+        with patch("reviewhawk.config.tomllib", None):
+            self.assertEqual(load_config(EXAMPLES / "reviewhawk.toml").ignore_paths, [])
+
+    def test_plain_diff_and_binary_and_disabled_rules(self) -> None:
+        files = parse_unified_diff("--- old.py\n+++ new.py\n@@ -1 +1 @@\n-1\n+2")
+        self.assertEqual(len(files), 1)
+        self.assertTrue(files[0].is_rename)
+        self.assertEqual(files[0].path, "new.py")
+        config = load_config()
+        config.disabled_checks.update(
+            {"deleted-tests", "binary-file", "debug-print", "possible-secret"}
+        )
+        with patch("reviewhawk.engine.load_config", return_value=config):
+            result = analyze(SAMPLE, no_ai=True)
+        self.assertEqual([f.check_id for f in result.findings], ["todo-marker", "missing-tests"])
+        self.assertEqual(result.score.points, 18)
+
+
+class TestProvider(unittest.TestCase):
+    def test_empty_and_malformed_provider_replies(self) -> None:
+        for body in [
+            b"{",
+            b"{}",
+            b'{"choices":[]}',
+            b'{"choices":[{"message":{"content":null}}]}',
+            b'{"choices":[{"message":{"content":"  "}}]}',
+        ]:
+            with (
+                self.subTest(body=body),
+                patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}, clear=True),
+                patch("urllib.request.urlopen", return_value=io.BytesIO(body)),
+            ):
+                review = ai_review("hello")
+                self.assertIsNone(review.text)
+                self.assertIn("falling back", review.note)
+                self.assertNotIn("test-only", review.note)
+
+    def test_bad_url_does_not_abort_report(self) -> None:
+        env = {"OPENAI_API_KEY": "test-only", "OPENAI_BASE_URL": "invalid"}
+        with patch.dict(os.environ, env, clear=True), patch("urllib.request.urlopen") as send:
+            result = analyze(SAMPLE)
+        send.assert_not_called()
+        self.assertEqual(result.score.points, 73)
+        self.assertIsNone(result.ai.text)
+
+
+class TestAction(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.output = self.directory / "outputs"
+        (self.directory / "reviewhawk.patch").write_text(SAMPLE, encoding="utf-8")
+
+    def test_one_provider_call_both_reports_and_gated_outputs(self) -> None:
+        self.output.write_text("previous=value\n", encoding="utf-8")
+        with patch("reviewhawk.engine.ai_review", return_value=AIReview("Checked", "ok")) as ai:
+            status = run(self.directory, self.directory, "", "high", self.output)
+        ai.assert_called_once_with(SAMPLE)
+        self.assertEqual(status, 1)
+        outputs = dict(
+            line.split("=", 1) for line in self.output.read_text(encoding="utf-8").splitlines()
+        )
+        data = json.loads((self.directory / "reviewhawk-report.json").read_text(encoding="utf-8"))
+        self.assertEqual(outputs["previous"], "value")
+        self.assertEqual(outputs["risk"], data["risk"]["level"])
+        self.assertEqual(outputs["labels"], ",".join(data["labels"]))
+        self.assertEqual(data["ai_review"], "Checked")
+        self.assertIn("Checked", Path(outputs["report-path"]).read_text(encoding="utf-8"))
+
+    def test_bad_input_writes_no_outputs(self) -> None:
+        for config, fail_on in (("", "bad"), ("../config.toml", "never")):
+            with self.subTest(config=config), self.assertRaises(ReviewError):
+                run(self.directory, self.directory, config, fail_on, self.output)
+        self.assertFalse(self.output.exists())
+
+    @unittest.skipIf(sys.version_info < (3, 11), "Python 3.10 ignores TOML")
+    def test_config_with_spaces_and_single_line_outputs(self) -> None:
+        config = self.directory / "my config.toml"
+        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+            config.write_text('[reviewhawk.labels]\nsize_s = "small"\n', encoding="utf-8")
+            self.assertEqual(
+                run(self.directory, self.directory, config.name, "never", self.output), 0
+            )
+            before = self.output.read_text(encoding="utf-8")
+            self.assertIn("labels=small,", before)
+            config.write_text('[reviewhawk.labels]\nsize_s = "bad\\nvalue"\n', encoding="utf-8")
+            with self.assertRaises(ReviewError):
+                run(self.directory, self.directory, config.name, "never", self.output)
+            self.assertEqual(self.output.read_text(encoding="utf-8"), before)
+
+    def test_entry_point_error(self) -> None:
+        stderr = io.StringIO()
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            runpy.run_module("reviewhawk.action", run_name="__main__")
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("REVIEW_DIR", stderr.getvalue())

@@ -1,6 +1,6 @@
 # ReviewHawk 🦅
 
-![CI](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml/badge.svg)
+[![CI](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ivesacigegov85-prog/reviewhawk/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -11,7 +11,7 @@
 核心只依赖 **Python 3.10+ 标准库**：运行 CLI 和测试套件都不需要 pip
 安装任何包。
 
-> 状态：早期版本（0.1.0）。启发式引擎、CLI 和 GitHub Action 现在就能用；
+> [Marketplace 上的 v0.1.1](https://github.com/marketplace/actions/reviewhawk-pr-review) 已可使用。
 > 难免有粗糙之处，欢迎提 Issue。
 
 ## 功能
@@ -31,7 +31,7 @@
   没有 key 时完全离线运行；API 失败时自动降级为纯启发式并在报告中注明。
 - **Issue 分流** — 按关键词分类为 `bug`、`enhancement`、`documentation`、
   `question`、`security`，附置信度。
-- **GitHub Action** — 发布/更新一条 PR 评论并自动打上建议标签。
+- **GitHub Action** — 输出报告路径、风险等级和建议标签。示例工作流负责发布评论和应用标签。
 
 ## 快速开始
 
@@ -63,8 +63,9 @@ python -m reviewhawk triage --title "保存时崩溃" --body "附 traceback"
 
 所需权限：`contents: read`、`pull-requests: write`。
 
-想启用 AI 审查，把 `OPENAI_API_KEY` 加为仓库 secret 即可；没有 secret
-时以纯启发式模式运行。
+来自 Fork 或 Dependabot 的 PR 仅显示摘要。只读用法见 [英文快速开始](README.md#github-actions)。
+如需启用 AI，先阅读 [安全说明](SECURITY.md)，为可信内容配置 `OPENAI_API_KEY` 仓库密钥，
+再启用示例中的 `openai-api-key` 输入。v0.1.1 可能对同一份 diff 请求两次，当前分支已合并为一次。
 
 ## CLI 参考
 
@@ -80,7 +81,8 @@ python -m reviewhawk triage --title <text> [--body <text>]
 
 ## 配置
 
-仓库根目录可选 `reviewhawk.toml`：
+Python 3.11 及以上支持 `reviewhawk.toml`，3.10 使用默认配置。命令行从当前目录读取配置，
+Action 需要先检出配置文件，再通过 `config` 指定路径。
 
 ```toml
 [reviewhawk]
@@ -111,6 +113,8 @@ diff（截断至 6 万字符）会发送到你配置的接口。调用失败时�
 降级为纯启发式。
 
 ## 开发
+
+[使用指南](docs/usage.md) · [架构说明](docs/architecture.md) · [配置参考](docs/configuration.md) · [开发与发布](docs/development.md)
 
 ```bash
 python -m unittest discover -s tests -v

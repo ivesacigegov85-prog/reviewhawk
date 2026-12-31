@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest a check, workflow improvement or integration.
+title: "[Feature] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is hard to do today?
+      description: Describe a real review task using a sanitized example.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should ReviewHawk do?
+      description: Include the desired output and an example that should remain unchanged.
+    validations:
+      required: true
+  - type: textarea
+    id: tradeoffs
+    attributes:
+      label: Alternatives and possible false positives
+      description: Mention compatibility or new permission requirements if relevant.

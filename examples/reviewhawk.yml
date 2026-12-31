@@ -1,6 +1,4 @@
-# Example workflow: copy to .github/workflows/reviewhawk.yml in your repo.
-# Required permissions: pull-requests: write (comment + labels),
-# contents: read (checkout / diff). No other permissions are needed.
+# Install as .github/workflows/reviewhawk.yml. Keep the action pinned to a release.
 name: ReviewHawk
 
 on:
@@ -11,45 +9,61 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: reviewhawk-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   review:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Run ReviewHawk
+      # No PR checkout or installation of the contributor's code is needed.
+      - name: Review the diff
         id: reviewhawk
-        uses: ivesacigegov85-prog/reviewhawk@v0.1.0
+        uses: ivesacigegov85-prog/reviewhawk@v0.1.1
         with:
-          # Optional: enables AI review. Store the key as a repo secret.
-          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           fail-on: never
+          # Optional for trusted diffs only. See SECURITY.md before enabling.
+          # openai-api-key: ${{ secrets.OPENAI_API_KEY }}
 
-      - name: Post or update PR comment
+      - name: Summarize risk
+        env:
+          RISK: ${{ steps.reviewhawk.outputs.risk }}
+          LABELS: ${{ steps.reviewhawk.outputs.labels }}
+        run: printf 'ReviewHawk risk **%s** · %s\n' "$RISK" "$LABELS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Maintain one bot comment
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT: ${{ steps.reviewhawk.outputs.report-path }}
         run: |
-          MARKER="<!-- reviewhawk-report -->"
-          { echo "$MARKER"; cat "${{ steps.reviewhawk.outputs.report-path }}"; } > /tmp/comment.md
-          EXISTING=$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" \
-            --jq ".[] | select(.body | contains(\"$MARKER\")) | .id" | head -n 1)
-          if [ -n "$EXISTING" ]; then
-            gh api -X PATCH "repos/${{ github.repository }}/issues/comments/$EXISTING" \
-              -F body=@/tmp/comment.md > /dev/null
+          marker="<!-- reviewhawk-report -->"
+          comment="$RUNNER_TEMP/reviewhawk-comment.md"
+          { echo "$marker"; cat "$REPORT"; } > "$comment"
+          endpoint="repos/$GH_REPO/issues"
+          existing=$(gh api --paginate "$endpoint/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- reviewhawk-report -->"))) | .id' | sed -n '1p')
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "$endpoint/comments/$existing" -F body=@"$comment" --silent
           else
-            gh pr comment "${{ github.event.pull_request.number }}" \
-              --repo "${{ github.repository }}" --body-file /tmp/comment.md
+            gh pr comment "$PR_NUMBER" --repo "$GH_REPO" --body-file "$comment"
           fi
 
-      - name: Apply suggested labels
-        if: steps.reviewhawk.outputs.labels != ''
+      - name: Apply suggested labels without changing existing label colors
+        if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && steps.reviewhawk.outputs.labels != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABELS: ${{ steps.reviewhawk.outputs.labels }}
         run: |
-          IFS=',' read -ra LABELS <<< "${{ steps.reviewhawk.outputs.labels }}"
-          for label in "${LABELS[@]}"; do
-            gh label create "$label" --repo "${{ github.repository }}" \
-              --color "ededed" --force > /dev/null 2>&1 || true
-            gh pr edit "${{ github.event.pull_request.number }}" \
-              --repo "${{ github.repository }}" --add-label "$label" || true
+          IFS=',' read -ra labels <<< "$LABELS"
+          for label in "${labels[@]}"; do
+            gh label create "$label" --repo "$GH_REPO" --color ededed 2>/dev/null || true
+            gh api -X POST "repos/$GH_REPO/issues/$PR_NUMBER/labels" \
+              -f "labels[]=$label" --silent || echo "::warning::Could not apply a label. Check repository permissions."
           done

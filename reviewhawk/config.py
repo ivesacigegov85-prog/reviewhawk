@@ -53,6 +53,11 @@ def load_config(path: str | Path | None = None) -> Config:
     with candidate.open("rb") as fh:
         data = tomllib.load(fh)
     section = data.get("reviewhawk", data)
+    if not isinstance(section, dict):
+        raise ValueError("reviewhawk must be a TOML table")
+    for name in ("ignore_paths", "disabled_checks"):
+        if name in section and not isinstance(section[name], list):
+            raise ValueError(f"{name} must be a TOML array")
     if "max_line_length" in section:
         cfg.max_line_length = int(section["max_line_length"])
     if "large_pr_lines" in section:
@@ -62,6 +67,8 @@ def load_config(path: str | Path | None = None) -> Config:
     if "disabled_checks" in section:
         cfg.disabled_checks = {str(c) for c in section["disabled_checks"]}
     labels = section.get("labels", {})
+    if not isinstance(labels, dict):
+        raise ValueError("labels must be a TOML table")
     for key, value in labels.items():
         if key in cfg.labels:
             cfg.labels[key] = str(value)

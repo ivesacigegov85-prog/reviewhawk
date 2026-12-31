@@ -1,42 +1,21 @@
 # Contributing to ReviewHawk
 
-Thanks for helping maintainers everywhere save review time.
+Thank you for helping other maintainers review their work. Start with a small example
+that makes the expected behavior easy to see.
 
-## Getting started
+1. Search [existing issues](https://github.com/ivesacigegov85-prog/reviewhawk/issues).
+   Include a minimal synthetic diff, command, runtime version and expected output in a bug report.
+   For a private report, follow [SECURITY.md](SECURITY.md).
+2. Fork the repository, create a branch from `main` and follow the [development guide](docs/development.md).
+3. Add a regression test first. For a new check, include a positive case, a near miss and a disabled case.
+   Document its ID, points and effect on labels in the [configuration reference](docs/configuration.md).
+4. Keep the runtime standard-library-only. Mock all provider calls. Never include production keys or real private patches.
+5. Run formatting, type checks, coverage and the CLI smoke test. Update examples and the
+   [changelog](CHANGELOG.md) when behavior changes.
+6. Open a pull request against `main`. Summarize what changed, why, and how to verify it.
+   Describe any compatibility or permission changes.
 
-ReviewHawk's core uses only the Python 3.10+ standard library, so setup
-is just a clone:
+Reviewers may ask for a smaller reproduction or a clearer explanation of false positives.
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md) throughout the discussion.
 
-```bash
-git clone https://github.com/ivesacigegov85-prog/reviewhawk.git
-cd reviewhawk
-python -m unittest discover -s tests -v
-```
-
-## Making changes
-
-1. Fork the repo and create a topic branch.
-2. Keep modules small and typed; add docstrings to public functions.
-3. Add or update tests for every behavior change — a new check needs a
-   test that triggers it and one that shows a clean line does not.
-4. Run the full suite before opening a PR:
-   `python -m unittest discover -s tests -v`
-5. Describe the change and its motivation in the PR. ReviewHawk will
-   review its own PRs — a clean report is appreciated but not required.
-
-## Reporting false positives
-
-Heuristic checks will sometimes misfire. When they do, open an issue
-with the smallest diff snippet that reproduces the false positive
-(never paste a real secret — redact it first). False-positive reports
-are treated as bugs.
-
-## Suggesting new checks
-
-Open an issue describing: the pattern, why it matters in review, an
-example diff, and how often you expect it to misfire. Checks that
-cannot explain their finding in one sentence probably don't belong.
-
-## Code of conduct
-
-Be kind and constructive. Harassment of any kind is not tolerated.
+[Back to the README](README.md)

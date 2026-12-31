@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import os
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 
 DEFAULT_MODEL = "gpt-4o-mini"
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
@@ -37,37 +37,42 @@ def ai_review(diff_text: str, timeout: float = 60.0) -> AIReview:
     """Return an AI review, or ``text=None`` with a note explaining why."""
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
-        return AIReview(None, "AI review skipped: OPENAI_API_KEY not set "
-                              "(heuristics-only mode).")
+        return AIReview(None, "AI review skipped: OPENAI_API_KEY not set (heuristics-only mode).")
     model = os.environ.get("REVIEWHAWK_MODEL", DEFAULT_MODEL)
     base_url = os.environ.get("OPENAI_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
     truncated = diff_text[:_MAX_DIFF_CHARS]
-    payload = json.dumps({
-        "model": model,
-        "messages": [
-            {"role": "system", "content": _SYSTEM_PROMPT},
-            {"role": "user", "content": f"Review this diff:\n\n{truncated}"},
-        ],
-        "temperature": 0.2,
-    }).encode("utf-8")
-    request = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-        method="POST",
-    )
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "user", "content": f"Review this diff:\n\n{truncated}"},
+            ],
+            "temperature": 0.2,
+        }
+    ).encode("utf-8")
     try:
+        request = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
         with urllib.request.urlopen(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
-        text = data["choices"][0]["message"]["content"].strip()
-    except (urllib.error.URLError, TimeoutError, OSError, KeyError,
-            IndexError, TypeError, ValueError) as exc:
-        return AIReview(None, f"AI review unavailable ({type(exc).__name__}); "
-                              "falling back to heuristics only.")
+        content = data["choices"][0]["message"]["content"]
+        if not isinstance(content, str):
+            raise TypeError("expected a text completion")
+        text = content.strip()
+    except (HTTPException, OSError, KeyError, IndexError, TypeError, ValueError) as exc:
+        return AIReview(
+            None, f"AI review unavailable ({type(exc).__name__}); falling back to heuristics only."
+        )
     if not text:
-        return AIReview(None, "AI review returned an empty response; "
-                              "falling back to heuristics only.")
+        return AIReview(
+            None, "AI review returned an empty response; falling back to heuristics only."
+        )
     return AIReview(text, f"AI review generated with model `{model}`.")
