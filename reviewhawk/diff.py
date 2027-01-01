@@ -1,24 +1,40 @@
-"""Unified diff parser.
-
-Parses the output of ``git diff`` / ``git format-patch`` style unified
-diffs into structured objects: files, hunks, and individual added or
-removed lines with their line numbers in the old/new file.
-"""
+"""Parse Git and plain unified diffs without executing code from the patch."""
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-_DIFF_GIT_RE = re.compile(r"^diff --git a/(.*) b/(.*)$")
+# Keep malformed ranges out of int(), including unbounded digit strings.
+_HUNK_RE = re.compile(
+    r"^@@ -([0-9]{1,10})(?:,([0-9]{1,10}))? \+([0-9]{1,10})(?:,([0-9]{1,10}))? @@"
+)
+_GIT_PATHS = re.compile(r'^("a/(?:[^"\\]|\\.)*"|a/.*?) ("b/.*"|b/.*)$')
+_ESCAPE = re.compile(rb'\\([0-3][0-7]{2}|[abfnrtv"\\])')
+_ESCAPES = dict(zip(b'abfnrtv"\\', b'\a\b\f\n\r\t\v"\\', strict=True))
 
 
-@dataclass
+class DiffError(ValueError):
+    """An unsupported patch structure that must not be treated as a clean review."""
+
+
+def _lines(text: str) -> Iterator[str]:
+    # str.splitlines() treats form feeds and Unicode separators as line breaks.
+    # A cursor avoids holding a second copy of every record for the whole parse.
+    start = 0
+    while (end := text.find("\n", start)) >= 0:
+        yield text[start:end].removesuffix("\r")
+        start = end + 1
+    if start < len(text):
+        yield text[start:].removesuffix("\r")
+
+
+@dataclass(slots=True)
 class LineChange:
     """A single added or removed line."""
 
-    kind: str  # "add" or "remove"
+    kind: str
     content: str
     new_lineno: int | None = None
     old_lineno: int | None = None
@@ -26,7 +42,7 @@ class LineChange:
 
 @dataclass
 class Hunk:
-    """One ``@@ ... @@`` section of a file diff."""
+    """One unified diff section with ranges in the old and new file."""
 
     old_start: int
     old_count: int
@@ -49,109 +65,161 @@ class FileDiff:
 
     @property
     def path(self) -> str:
-        """Best display path for this file."""
+        """Display the post-change path, falling back to the deleted file's path."""
         return self.new_path or self.old_path or "<unknown>"
+
+    def iter_added_lines(self) -> Iterator[LineChange]:
+        """Stream added lines in file order without a temporary list."""
+        return (c for h in self.hunks for c in h.changes if c.kind == "add")
 
     @property
     def added_lines(self) -> list[LineChange]:
-        return [c for h in self.hunks for c in h.changes if c.kind == "add"]
+        """Return all additions with their new line numbers."""
+        return list(self.iter_added_lines())
 
     @property
     def removed_lines(self) -> list[LineChange]:
+        """Return all deletions with their original line numbers."""
         return [c for h in self.hunks for c in h.changes if c.kind == "remove"]
 
     @property
+    def changes(self) -> int:
+        """Total churn, without allocating lists or scanning individual edits."""
+        return sum(len(h.changes) for h in self.hunks)
+
+    @property
     def additions(self) -> int:
-        return len(self.added_lines)
+        """Count added lines across all hunks."""
+        return sum(c.kind == "add" for h in self.hunks for c in h.changes)
 
     @property
     def deletions(self) -> int:
-        return len(self.removed_lines)
+        """Count removed lines across all hunks."""
+        return self.changes - self.additions
 
 
-def _strip_prefix(path: str) -> str | None:
-    path = path.strip().strip('"')
-    if path == "/dev/null":
-        return None
-    if path.startswith(("a/", "b/")):
-        return path[2:]
+def _unescape(match: re.Match[bytes]) -> bytes:
+    value = match[1]
+    return bytes([int(value, 8) if len(value) == 3 else _ESCAPES[value[0]]])
+
+
+def _unquote(path: str) -> str:
+    # Git quotes non-ASCII bytes as octal, not Unicode code points.
+    if path.startswith('"') and path.endswith('"'):
+        return _ESCAPE.sub(_unescape, path[1:-1].encode()).decode("utf-8", errors="replace")
     return path
 
 
+def _header_path(raw: str) -> str | None:
+    path = _unquote(raw.partition("\t")[0])
+    if path == "/dev/null":
+        return None
+    return path[2:] if path.startswith(("a/", "b/")) else path
+
+
+def _git_file(paths: str) -> FileDiff | None:
+    # A space followed by "b/" may be part of the filename. For equal paths
+    # the delimiter is exactly in the middle, even in mode-only diffs.
+    mid = len(paths) // 2
+    if (
+        paths.startswith("a/")
+        and paths[mid : mid + 3] == " b/"
+        and paths[2:mid] == paths[mid + 3 :]
+    ):
+        return FileDiff(paths[2:mid], paths[2:mid])
+    match = _GIT_PATHS.match(paths)
+    if match:
+        return FileDiff(_header_path(match[1]), _header_path(match[2]))
+    return None
+
+
+@dataclass(slots=True)
+class _HunkReader:
+    """Consume edits until both ranges end or the next hunk or file starts."""
+
+    hunk: Hunk
+    old: int
+    new: int
+
+    def consume(self, line: str) -> bool:
+        """Inside a hunk even '--- ' and '+++ ' are ordinary edits."""
+        if (
+            self.old >= self.hunk.old_start + self.hunk.old_count
+            and self.new >= self.hunk.new_start + self.hunk.new_count
+        ):
+            return False
+        if line.startswith("+"):
+            self.hunk.changes.append(LineChange("add", line[1:], new_lineno=self.new))
+            self.new += 1
+        elif line.startswith("-"):
+            self.hunk.changes.append(LineChange("remove", line[1:], old_lineno=self.old))
+            self.old += 1
+        elif not line or line.startswith(" "):
+            self.old += 1
+            self.new += 1
+        elif not line.startswith("\\"):  # Ignore "No newline at end of file".
+            return False
+        return True
+
+
+def _metadata(file: FileDiff, line: str) -> None:
+    if line.startswith("+++ "):
+        file.new_path = _header_path(line[4:])
+        file.is_deleted = file.new_path is None
+    elif line.startswith("new file mode"):
+        file.is_new = True
+        file.old_path = None
+    elif line.startswith("deleted file mode"):
+        file.is_deleted = True
+        file.new_path = None
+    elif line.startswith(("rename from ", "copy from ")):
+        file.is_new = line.startswith("copy ")
+        file.old_path = _unquote(line.split(" ", 2)[2])
+    elif line.startswith(("rename to ", "copy to ")):
+        file.new_path = _unquote(line.split(" ", 2)[2])
+    elif line.startswith(("Binary files ", "GIT binary patch")):
+        file.is_binary = True
+    elif line.startswith("@@"):
+        raise DiffError("invalid or unsupported unified diff hunk")
+
+
 def parse_unified_diff(text: str) -> list[FileDiff]:
-    """Parse unified diff *text* into a list of :class:`FileDiff`."""
+    """Group file headers and hunks, tolerating preambles and partial patches."""
     files: list[FileDiff] = []
     current: FileDiff | None = None
-    hunk: Hunk | None = None
-    old_lineno = new_lineno = 0
+    reader: _HunkReader | None = None
+    seen_header = False
 
-    for raw in text.splitlines():
-        line = raw.rstrip("\n")
-        git_match = _DIFF_GIT_RE.match(line)
-        if git_match:
-            current = FileDiff(
-                old_path=_strip_prefix("a/" + git_match.group(1)),
-                new_path=_strip_prefix("b/" + git_match.group(2)),
-            )
-            files.append(current)
-            hunk = None
+    for line in _lines(text):
+        if reader is not None and reader.consume(line):
             continue
+        reader = None
 
-        if current is None:
-            # Tolerate diffs without "diff --git" headers (plain `diff -u`).
-            if line.startswith("--- "):
-                current = FileDiff(old_path=_strip_prefix(line[4:]), new_path=None)
+        if line.startswith(("diff --cc ", "diff --combined ")):
+            raise DiffError("combined merge diff unsupported, supply a two-way unified diff")
+        if line.startswith("diff --git "):
+            current = _git_file(line[11:])
+            if current is not None:
                 files.append(current)
-            continue
-
-        if line.startswith("new file mode"):
-            current.is_new = True
-            current.old_path = None
-        elif line.startswith("deleted file mode"):
-            current.is_deleted = True
-            current.new_path = None
-        elif line.startswith("rename from "):
-            current.is_rename = True
-            current.old_path = line[len("rename from ") :].strip()
-        elif line.startswith("rename to "):
-            current.is_rename = True
-            current.new_path = line[len("rename to ") :].strip()
-        elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
-            current.is_binary = True
+            seen_header = False
         elif line.startswith("--- "):
-            path = _strip_prefix(line[4:])
-            if path is None:
-                current.is_new = True
-            current.old_path = path
-        elif line.startswith("+++ "):
-            path = _strip_prefix(line[4:])
-            if path is None:
-                current.is_deleted = True
-            current.new_path = path
+            if current is None or seen_header:
+                current = FileDiff(None, None)
+                files.append(current)
+            seen_header = True
+            current.old_path = _header_path(line[4:])
+            current.is_new |= current.old_path is None
+        elif current is None:
+            continue
+        elif match := _HUNK_RE.match(line):
+            old, new = int(match[1]), int(match[3])
+            hunk = Hunk(old, int(match[2] or 1), new, int(match[4] or 1))
+            current.hunks.append(hunk)
+            reader = _HunkReader(hunk, old, new)
         else:
-            hunk_match = _HUNK_RE.match(line)
-            if hunk_match:
-                hunk = Hunk(
-                    old_start=int(hunk_match.group(1)),
-                    old_count=int(hunk_match.group(2) or 1),
-                    new_start=int(hunk_match.group(3)),
-                    new_count=int(hunk_match.group(4) or 1),
-                )
-                current.hunks.append(hunk)
-                old_lineno = hunk.old_start
-                new_lineno = hunk.new_start
-            elif hunk is not None and line.startswith("+"):
-                hunk.changes.append(LineChange("add", line[1:], new_lineno=new_lineno))
-                new_lineno += 1
-            elif hunk is not None and line.startswith("-"):
-                hunk.changes.append(LineChange("remove", line[1:], old_lineno=old_lineno))
-                old_lineno += 1
-            elif hunk is not None and (line.startswith(" ") or line == ""):
-                old_lineno += 1
-                new_lineno += 1
-            # "\ No newline at end of file" and other metadata: ignore.
+            _metadata(current, line)
 
-    for f in files:
-        if f.old_path and f.new_path and f.old_path != f.new_path:
-            f.is_rename = True
+    for file in files:
+        if not file.is_new and file.old_path and file.new_path and file.old_path != file.new_path:
+            file.is_rename = True
     return files

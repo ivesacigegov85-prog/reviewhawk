@@ -6,23 +6,37 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.2.0](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.2.0) - 2027-01-01
+
 ### Added
 
+- SARIF 2.1.0 for line findings, JSON file scores and three new Action outputs
+  (`json-path`, `sarif-path` and `risk-points`). CLI SARIF export always stays local.
+- English and Simplified Chinese issue classification with word boundaries for English keywords.
+- [Release measurements](docs/quality.md), reproducible performance comparisons and a Windows CI job.
 - Guides for setup, scoring, configuration, development and releases.
 - Issue forms, pull request and release templates, and conduct and security policies.
-- Offline regression tests, a six-version CI matrix, a wheel installation check,
-  and an 80% minimum for combined line and branch coverage.
+- Offline tests for Python 3.10–3.15, default Pylint checks, full statement and branch coverage,
+  and tests of the packaged source and wheel.
 
 ### Changed
 
-- Share one analysis between the Markdown and JSON outputs of the Action.
-- Read the package version from one source, aligned with the latest Marketplace tag.
-- Update the example workflow to v0.1.1. Make remote review opt-in in the example
-  and skip publication on read-only fork and Dependabot events.
+- The Action analyzes the patch once. Oversized comments prioritize severe findings,
+  while JSON keeps the full review. Risk weights, caps and gate thresholds remain unchanged.
+- Optional AI requests skip ignored paths and suspected credentials. Non-local endpoints
+  require HTTPS. Provider replies are limited to 1 MiB and rendered as literal text.
+- Explicit config paths must exist. Validation rejects malformed thresholds, arrays and labels.
+  Non-patch text and unsupported combined diffs return exit code 2.
+- Read the package version from a single source. Skip publishing on fork and Dependabot events.
 
 ### Fixed
 
-- Report malformed configuration as a CLI error and handle non-text provider responses.
+- Parse multiple plain diffs, quoted and Unicode paths, timestamped headers, copies and
+  header-like edits in hunks. Preserve UTF-8 on Windows pipes.
+- Do not count test deletion alone as test coverage. Match credential placeholders by
+  value and handle exact quoted configuration keys.
+- Recognize common dependency lockfiles and keep dependency manifests out of docs-only labels.
+- Handle malformed provider responses without disrupting local results.
 - Use job-specific report files and validate single-line Action outputs.
 
 ## [0.1.1](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.1.1) - 2026-12-14

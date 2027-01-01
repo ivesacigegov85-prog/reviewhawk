@@ -1,0 +1,5 @@
+include action.yml CHANGELOG.md CONTRIBUTING.md README.zh-CN.md SECURITY.md
+include CODE_OF_CONDUCT.md requirements-dev.txt
+include docs/architecture.md docs/configuration.md docs/development.md docs/quality.md docs/usage.md
+recursive-include examples *.md *.patch *.toml *.yml
+include tools/benchmark.py

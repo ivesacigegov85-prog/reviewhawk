@@ -23,6 +23,15 @@ outputs:
   report-path:
     description: "Path to the generated Markdown report."
     value: ${{ steps.review.outputs.report-path }}
+  json-path:
+    description: "Path to the complete JSON review."
+    value: ${{ steps.review.outputs.json-path }}
+  sarif-path:
+    description: "Path to the SARIF 2.1.0 report of line-level findings."
+    value: ${{ steps.review.outputs.sarif-path }}
+  risk-points:
+    description: "Total risk points before applying the gate."
+    value: ${{ steps.review.outputs.risk-points }}
   labels:
     description: "Comma-separated suggested labels."
     value: ${{ steps.review.outputs.labels }}

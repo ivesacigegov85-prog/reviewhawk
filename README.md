@@ -8,15 +8,20 @@
 
 **ReviewHawk turns a pull request diff into a short, explainable review so maintainers can decide where to look first.**
 
-[Try it locally](#local-cli) · [GitHub Actions](#github-actions) · [Sample report](examples/sample-report.md) · [中文](README.zh-CN.md)
+[Try it locally](#local-cli) · [GitHub Actions](#github-actions) · [中文](README.zh-CN.md)
+
+[Release quality checks](docs/quality.md) · [Sample PR report](examples/sample-report.md)
+
+**v0.2.0 verification** · Pylint 10/10 · 100% statement and branch coverage · Python 3.10–3.15.
+The [verification guide](docs/quality.md) lists the underlying counts, commands and benchmark workloads.
 
 ## What you get
 
 - **Eight checks** for forgotten debug statements, possible credentials, test gaps, oversized changes and more.
 - **Risk by file and PR** with a reason for every point and an optional CI gate.
 - **Suggested labels** for change size, test needs, security review, dependencies, documentation and CI.
-- **Markdown for people and JSON for tools**, generated from unified diffs.
-- **Issue triage** with keyword scores and confidence, available in the CLI.
+- **Markdown, JSON and SARIF 2.1.0** from one review, with file scores in JSON and added lines in SARIF.
+- **English and Simplified Chinese issue triage** with keyword scores and confidence, available in the CLI.
 - **Optional AI review** through a compatible chat completions endpoint. The default review runs locally with the Python standard library.
 
 ## GitHub Actions
@@ -47,7 +52,8 @@ jobs:
         run: cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
 ```
 
-The Action exposes `report-path`, `risk` and `labels`. It does not post to the PR itself.
+The Action exposes `report-path`, `risk` and `labels`. Version 0.2.0 also exposes
+`json-path`, `sarif-path` and `risk-points`. It leaves posting to the workflow.
 For a single updated comment and label automation, see the
 [write-enabled example](examples/reviewhawk.yml). Read [the permissions guide](docs/usage.md#run-on-github)
 before enabling it.
@@ -58,8 +64,10 @@ before enabling it.
 git clone https://github.com/ivesacigegov85-prog/reviewhawk.git
 cd reviewhawk
 python -m reviewhawk review --diff examples/sample.patch --no-ai
+python -m reviewhawk review --diff examples/sample.patch --format sarif --output review.sarif
 git diff --no-color main...HEAD | python -m reviewhawk review --diff - --format json --no-ai
 python -m reviewhawk triage --title "Crash when saving a draft" --format json
+python -m reviewhawk triage --title "保存时崩溃" --format json
 ```
 
 Use Python 3.10+ to run directly from source, or `python -m pip install .` to install the
@@ -77,7 +85,9 @@ An excerpt from the [sample report](examples/sample-report.md) for [this patch](
 > - 🚨 **possible-secret** in `src/auth.py` at line 13, value redacted
 > - ⚠️ **missing-tests** for the source change
 
-The [scoring walkthrough](docs/architecture.md#worked-example) explains where all 73 points came from.
+Risk points accumulate without an upper limit. **Lower risk is better.** Low covers 0–19,
+medium covers 20–49 and high starts at 50. The [scoring walkthrough](docs/architecture.md#worked-example)
+explains all 73 points. Project quality is measured separately in [CI](docs/quality.md).
 
 ## Configuration
 
@@ -101,8 +111,9 @@ label overrides and optional provider settings.
 
 **Can I use it without an API key?**\
 Yes. Leave the Action's `openai-api-key` input empty. In the CLI, `--no-ai` overrides an inherited key.
-Enabling AI sends up to 60,000 characters of raw diff to the provider, including ignored paths.
-Read [the security policy](SECURITY.md) first.
+Enabling AI can send up to 60,000 characters of the diff to the provider. In v0.2.0 a matching
+ignored path or a suspected credential in the outgoing text keeps the review local.
+These heuristics can miss sensitive data. Read [the security policy](SECURITY.md) first.
 
 **Will a high score block merging?**\
 The default gate is `never`. Use `--fail-on medium` or `--fail-on high` to exit with code 1 at

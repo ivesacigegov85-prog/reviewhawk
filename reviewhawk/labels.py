@@ -9,11 +9,18 @@ from .diff import FileDiff
 _DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 _DEPENDENCY_FILES = {
     "requirements.txt",
+    "requirements-dev.txt",
+    "uv.lock",
+    "poetry.lock",
+    "Pipfile",
+    "Pipfile.lock",
     "pyproject.toml",
     "setup.py",
     "package.json",
     "package-lock.json",
     "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lock",
     "Cargo.toml",
     "Cargo.lock",
     "go.mod",
@@ -27,7 +34,7 @@ _DEPENDENCY_FILES = {
 def suggest_labels(files: list[FileDiff], findings: list[Finding], config: Config) -> list[str]:
     """Return suggested labels (deduplicated, stable order)."""
     labels: list[str] = []
-    total = sum(f.additions + f.deletions for f in files)
+    total = sum(f.changes for f in files)
     if total < 50:
         labels.append(config.labels["size_s"])
     elif total < 200:
@@ -44,9 +51,14 @@ def suggest_labels(files: list[FileDiff], findings: list[Finding], config: Confi
         labels.append(config.labels["security_review"])
 
     paths = [f.path for f in files]
-    if paths and all(p.lower().endswith(_DOC_SUFFIXES) or p.startswith("docs/") for p in paths):
+    dependencies = any(p.rsplit("/", 1)[-1] in _DEPENDENCY_FILES for p in paths)
+    if (
+        paths
+        and not dependencies
+        and all(p.lower().endswith(_DOC_SUFFIXES) or p.startswith("docs/") for p in paths)
+    ):
         labels.append(config.labels["documentation"])
-    if any(p.rsplit("/", 1)[-1] in _DEPENDENCY_FILES for p in paths):
+    if dependencies:
         labels.append(config.labels["dependencies"])
     if any(p.startswith(".github/workflows/") for p in paths):
         labels.append(config.labels["ci"])

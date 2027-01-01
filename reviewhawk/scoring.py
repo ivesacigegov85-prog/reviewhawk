@@ -23,6 +23,8 @@ _CAPS = {"todo-marker": 9, "long-line": 10, "debug-print": 30}
 
 @dataclass
 class FileScore:
+    """Points attributed to a specific path after applying PR-wide caps."""
+
     path: str
     points: int
     level: str
@@ -31,6 +33,8 @@ class FileScore:
 
 @dataclass
 class RiskScore:
+    """Overall risk including PR-wide findings, with files sorted by decreasing risk."""
+
     points: int
     level: str  # "low" | "medium" | "high"
     reasons: list[str] = field(default_factory=list)

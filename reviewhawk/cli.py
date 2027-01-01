@@ -29,7 +29,7 @@ def _build_parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--diff", required=True, help="Path to a .patch/.diff file, or - for stdin."
     )
-    review.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    review.add_argument("--format", choices=("markdown", "json", "sarif"), default="markdown")
     review.add_argument("--output", help="Write report to this path instead of stdout.")
     review.add_argument("--config", help="Path to reviewhawk.toml.")
     review.add_argument(
@@ -52,15 +52,19 @@ def _build_parser() -> argparse.ArgumentParser:
 def _cmd_review(args: argparse.Namespace) -> int:
     try:
         if args.diff == "-":
-            diff_text = sys.stdin.read()
+            # Pipes carry Git's UTF-8 bytes regardless of the console code page.
+            if hasattr(sys.stdin, "buffer"):
+                diff_text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+            else:
+                diff_text = sys.stdin.read()
         else:
             diff_text = Path(args.diff).read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         print(f"error: cannot read diff: {exc}", file=sys.stderr)
         return 2
 
     try:
-        result = analyze(diff_text, args.config, args.no_ai)
+        result = analyze(diff_text, args.config, args.no_ai or args.format == "sarif")
     except ReviewError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -69,7 +73,11 @@ def _cmd_review(args: argparse.Namespace) -> int:
         if args.output:
             Path(args.output).write_text(output, encoding="utf-8")
         else:
-            print(output, end="" if output.endswith("\n") else "\n")
+            text = output if output.endswith("\n") else output + "\n"
+            if hasattr(sys.stdout, "buffer"):
+                sys.stdout.buffer.write(text.encode("utf-8"))
+            else:
+                sys.stdout.write(text)
     except (OSError, UnicodeError) as exc:
         print(f"error: cannot write output: {exc}", file=sys.stderr)
         return 2
@@ -92,9 +100,8 @@ def _cmd_triage(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Dispatch a CLI command and return its process exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "review":
         return _cmd_review(args)
-    if args.command == "triage":
-        return _cmd_triage(args)
-    return 2  # pragma: no cover - argparse enforces subcommands
+    return _cmd_triage(args)

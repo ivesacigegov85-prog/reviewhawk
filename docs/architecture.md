@@ -19,28 +19,30 @@ flowchart LR
   AI --> O
   O --> M[Markdown]
   O --> J[JSON]
+  O --> S[SARIF]
 ```
 
-## One input, two renderers
+## One analysis, three formats
 
 1. [The CLI](../reviewhawk/cli.py) reads a UTF-8 patch or standard input.
    [The Action](../action.yml) uses `gh pr diff` and stores the patch in a job-specific directory.
 2. [The engine](../reviewhawk/engine.py) loads [configuration](../reviewhawk/config.py).
    [The parser](../reviewhawk/diff.py) groups files into hunks and tracks old and new line numbers.
-   Binary files have file metadata but no lines to inspect.
+   It consumes hunk ranges before interpreting file headers, decodes Git's quoted path bytes,
+   and scans lines without materializing a second list of the input. Binary files carry metadata only.
 3. [Checks](../reviewhawk/checks.py) turn added lines and file metadata into findings.
    Each finding has a check ID, severity, path, message and optional line number.
 4. [Scoring](../reviewhawk/scoring.py) adds points in finding order. PR-wide findings count
    towards the total without being assigned to a file. [Labels](../reviewhawk/labels.py)
    combine file paths, change volume and findings in stable order.
-5. [Optional AI review](../reviewhawk/ai.py) receives the first 60,000 characters of the
-   original diff, including ignored paths. It cannot change points, labels or the gate.
-6. [The renderers](../reviewhawk/report.py) turn the same review into Markdown and JSON.
-   [The Action adapter](../reviewhawk/action.py) emits `risk`, `labels` and `report-path`
-   before returning the threshold status. This single-pass implementation is in the source
-   tree. The existing v0.1.1 tag runs the CLI twice.
+5. [Optional AI review](../reviewhawk/ai.py) checks the outgoing text for possible credentials,
+   including in context and deletions. The engine skips the request if either side of a path
+   matches an ignore pattern. AI output cannot change points, labels or the gate.
+6. [Markdown and JSON](../reviewhawk/report.py) and [SARIF](../reviewhawk/sarif.py)
+   share the same findings. The [Action adapter](../reviewhawk/action.py) writes all reports
+   and outputs before returning the threshold status. The CLI requests only one format.
 
-[Issue triage](../reviewhawk/triage.py) is independent. It counts keyword matches, gives
+[Issue triage](../reviewhawk/triage.py) counts English and Simplified Chinese keyword matches, gives
 title matches double weight, and breaks ties in rule order. Confidence is the winning
 weight divided by the sum of matched weights. An unmatched issue returns `question` at 0.0.
 
@@ -53,7 +55,8 @@ See the [full report](../examples/sample-report.md) and [weight table](configura
 
 ## Limits
 
-The parser handles common Git unified diffs. It does not reconstruct full files, execute
+The parser handles common two-way Git and plain unified diffs. It rejects combined merge
+diffs. Truncated hunks may produce partial results. It does not reconstruct full files, execute
 tests or infer program semantics. A clean report can miss a bug. A legitimate diagnostic
 print can trigger a warning. Review the original lines before acting on any suggestion.
 See the [security policy](../SECURITY.md) before enabling a remote provider.

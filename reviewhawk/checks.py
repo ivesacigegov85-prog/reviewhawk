@@ -16,8 +16,10 @@ from .diff import FileDiff
 SEVERITIES = ("info", "warning", "error")
 
 
-@dataclass
+@dataclass(slots=True)
 class Finding:
+    """One check result, optionally located on a line in the new file."""
+
     check_id: str
     severity: str  # one of SEVERITIES
     path: str
@@ -33,18 +35,26 @@ _DEBUG_PATTERNS = [
     (re.compile(r"\bpdb\.set_trace\s*\("), "pdb.set_trace()"),
     (re.compile(r"\bbreakpoint\s*\(\s*\)"), "breakpoint()"),
 ]
-_SECRET_PATTERNS = [
+_ASSIGNMENT = re.compile(
+    r"""(?i)(?P<key_quote>['"]?)\b"""
+    r"""(?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|token)\b"""
+    r"""(?P=key_quote)\s*[:=]\s*(?P<quote>['"])(?P<value>[^'"\r\n]{8,})(?P=quote)"""
+)
+_PLACEHOLDER = re.compile(
+    r"(?i)^(?:example|placeholder|your[_-]|xxxx|changeme|dummy|sample|test[_-]?key|\$\{)"
+)
+# Fast literal checks let ordinary lines skip these regex searches.
+_SECRET_PATTERNS = (
+    ("sk-", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "possible API key (sk-…)"),
+    ("gh", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{30,}\b"), "possible GitHub token"),
+    ("github_pat_", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b"), "possible GitHub token"),
+    ("AKIA", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "possible AWS access key id"),
     (
-        re.compile(
-            r"""(?i)\b(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|token)\b\s*[:=]\s*['"][^'"]{8,}['"]"""
-        ),
-        "hardcoded credential assignment",
+        "-----BEGIN",
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----"),
+        "private key material",
     ),
-    (re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "possible API key (sk-…)"),
-    (re.compile(r"\bghp_[A-Za-z0-9]{30,}\b"), "possible GitHub token"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "possible AWS access key id"),
-    (re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), "private key material"),
-]
+)
 _SOURCE_EXTS = {
     ".py",
     ".js",
@@ -63,17 +73,37 @@ _SOURCE_EXTS = {
     ".swift",
     ".kt",
 }
-_PLACEHOLDER_RE = re.compile(
-    r"(?i)(example|placeholder|your[_-]|xxxx|changeme|dummy|sample|test[_-]?key)"
-)
+
+
+def secret_kind(text: str) -> str | None:
+    """Classify suspicious values without returning the value itself."""
+    if '"' in text or "'" in text:
+        for match in _ASSIGNMENT.finditer(text):
+            if not _PLACEHOLDER.match(match["value"]):
+                return "hardcoded credential assignment"
+    for prefix, pattern, kind in _SECRET_PATTERNS:
+        if prefix in text and pattern.search(text):
+            return kind
+    return None
+
+
+def _debug_kind(text: str) -> str | None:
+    if text.lstrip().startswith(("#", "//")):
+        return None
+    if "(" in text or "debugger" in text:
+        for pattern, label in _DEBUG_PATTERNS:
+            if pattern.search(text):
+                return label
+    return None
 
 
 def is_test_path(path: str) -> bool:
-    p = path.lower()
+    """Recognize test directories and conventional unit test filenames."""
+    p = "/" + path.lower()
     name = p.rsplit("/", 1)[-1]
     return (
         "/tests/" in p
-        or p.startswith("tests/")
+        or "/__tests__/" in p
         or "/test/" in p
         or name.startswith("test_")
         or name.endswith("_test.py")
@@ -84,15 +114,19 @@ def is_test_path(path: str) -> bool:
 
 
 def is_source_path(path: str) -> bool:
+    """Identify a source file outside common test locations."""
     name = path.rsplit("/", 1)[-1]
     dot = name.rfind(".")
-    return dot > 0 and name[dot:] in _SOURCE_EXTS and not is_test_path(path)
+    return dot > 0 and name[dot:].lower() in _SOURCE_EXTS and not is_test_path(path)
 
 
-def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
-    """Run all enabled heuristic checks and return findings."""
+def _file_findings(active: list[FileDiff], config: Config) -> list[Finding]:
+    """Check file metadata and added lines in diff order."""
     findings: list[Finding] = []
-    active = [f for f in files if not config.is_ignored(f.path)]
+    markers = config.check_enabled("todo-marker")
+    debug = config.check_enabled("debug-print")
+    secrets = config.check_enabled("possible-secret")
+    long_lines = config.check_enabled("long-line")
 
     for f in active:
         if f.is_binary:
@@ -106,60 +140,53 @@ def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
                     )
                 )
             continue
-        for change in f.added_lines:
-            text = change.content
-            if config.check_enabled("todo-marker"):
-                m = _MARKER_RE.search(text)
-                if m:
-                    findings.append(
-                        Finding(
-                            "todo-marker",
-                            "info",
-                            f.path,
-                            f"New {m.group(1)} marker added.",
-                            change.new_lineno,
-                        )
+        for change in f.iter_added_lines():
+            text, line = change.content, change.new_lineno
+            if markers and (marker := _MARKER_RE.search(text)):
+                findings.append(
+                    Finding("todo-marker", "info", f.path, f"New {marker[1]} marker added.", line)
+                )
+            if debug and (label := _debug_kind(text)):
+                findings.append(
+                    Finding(
+                        "debug-print",
+                        "warning",
+                        f.path,
+                        f"Possible debug output left in: {label}.",
+                        line,
                     )
-            if config.check_enabled("debug-print"):
-                for pattern, label in _DEBUG_PATTERNS:
-                    if pattern.search(text):
-                        findings.append(
-                            Finding(
-                                "debug-print",
-                                "warning",
-                                f.path,
-                                f"Possible debug output left in: {label}.",
-                                change.new_lineno,
-                            )
-                        )
-                        break
-            if config.check_enabled("possible-secret"):
-                for pattern, label in _SECRET_PATTERNS:
-                    if pattern.search(text) and not _PLACEHOLDER_RE.search(text):
-                        findings.append(
-                            Finding(
-                                "possible-secret",
-                                "error",
-                                f.path,
-                                f"Possible hardcoded secret ({label}). "
-                                "Value redacted; rotate it if real and move it "
-                                "to an environment variable or secret store.",
-                                change.new_lineno,
-                            )
-                        )
-                        break
-            if config.check_enabled("long-line") and len(text) > config.max_line_length:
+                )
+            if secrets and (kind := secret_kind(text)):
+                findings.append(
+                    Finding(
+                        "possible-secret",
+                        "error",
+                        f.path,
+                        f"Possible hardcoded secret ({kind}). "
+                        "Value redacted; rotate it if real and move it "
+                        "to an environment variable or secret store.",
+                        line,
+                    )
+                )
+            if long_lines and len(text) > config.max_line_length:
                 findings.append(
                     Finding(
                         "long-line",
                         "info",
                         f.path,
                         f"Line is {len(text)} chars (limit {config.max_line_length}).",
-                        change.new_lineno,
+                        line,
                     )
                 )
 
-    total_changed = sum(f.additions + f.deletions for f in active)
+    return findings
+
+
+def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
+    """Check visible files first, then evaluate change volume and test coverage signals."""
+    active = [f for f in files if not config.is_ignored(f.path)]
+    findings = _file_findings(active, config)
+    total_changed = sum(f.changes for f in active)
     if config.check_enabled("large-pr") and total_changed > config.large_pr_lines:
         findings.append(
             Finding(
@@ -172,7 +199,7 @@ def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
         )
 
     source_changed = [f for f in active if is_source_path(f.path) and not f.is_deleted]
-    tests_changed = [f for f in active if is_test_path(f.path)]
+    tests_changed = any(not f.is_deleted and is_test_path(f.path) and f.changes for f in active)
     if config.check_enabled("missing-tests") and source_changed and not tests_changed:
         names = ", ".join(f.path for f in source_changed[:5])
         findings.append(
