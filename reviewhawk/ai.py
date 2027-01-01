@@ -34,6 +34,8 @@ _SYSTEM_PROMPT = (
 
 @dataclass
 class AIReview:
+    """Optional provider text and a status that can be shown even when offline."""
+
     text: str | None
     note: str  # human-readable status for the report
 
@@ -41,15 +43,23 @@ class AIReview:
 def _endpoint(base: str) -> str:
     parts = urlsplit(base)
     local = parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
-    if (
-        not parts.hostname
-        or (parts.scheme != "https" and not local)
-        or parts.username is not None
-        or parts.query
-        or parts.fragment
-    ):
+    if not parts.hostname or parts.username is not None or parts.query or parts.fragment:
+        raise ValueError("expected a bare API base URL")
+    if parts.scheme != "https" and not local:
         raise ValueError("expected an HTTPS base URL or local development server")
     return base.rstrip("/") + "/chat/completions"
+
+
+def _completion(request: urllib.request.Request, timeout: float) -> str:
+    """Read a bounded response and require the chat completion to contain text."""
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        body = response.read(_MAX_RESPONSE_BYTES + 1)
+    if len(body) > _MAX_RESPONSE_BYTES:
+        raise ValueError("provider response too large")
+    content = json.loads(body.decode("utf-8"))["choices"][0]["message"]["content"]
+    if not isinstance(content, str):
+        raise TypeError("expected a text completion")
+    return content.strip()
 
 
 def ai_review(diff_text: str, timeout: float = 60.0) -> AIReview:
@@ -87,15 +97,7 @@ def ai_review(diff_text: str, timeout: float = 60.0) -> AIReview:
             method="POST",
         )
         request.add_unredirected_header("Authorization", f"Bearer {api_key}")
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = response.read(_MAX_RESPONSE_BYTES + 1)
-        if len(body) > _MAX_RESPONSE_BYTES:
-            raise ValueError("provider response too large")
-        data = json.loads(body.decode("utf-8"))
-        content = data["choices"][0]["message"]["content"]
-        if not isinstance(content, str):
-            raise TypeError("expected a text completion")
-        text = content.strip().replace(api_key, "[redacted]")
+        text = _completion(request, timeout).replace(api_key, "[redacted]")
     except (
         HTTPException,
         OSError,

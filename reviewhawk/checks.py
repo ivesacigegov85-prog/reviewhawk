@@ -18,6 +18,8 @@ SEVERITIES = ("info", "warning", "error")
 
 @dataclass(slots=True)
 class Finding:
+    """One check result, optionally located on a line in the new file."""
+
     check_id: str
     severity: str  # one of SEVERITIES
     path: str
@@ -95,6 +97,7 @@ def _debug_kind(text: str) -> str | None:
 
 
 def is_test_path(path: str) -> bool:
+    """Recognize test directories and conventional unit test filenames."""
     p = "/" + path.lower()
     name = p.rsplit("/", 1)[-1]
     return (
@@ -110,15 +113,15 @@ def is_test_path(path: str) -> bool:
 
 
 def is_source_path(path: str) -> bool:
+    """Identify a source file outside common test locations."""
     name = path.rsplit("/", 1)[-1]
     dot = name.rfind(".")
     return dot > 0 and name[dot:].lower() in _SOURCE_EXTS and not is_test_path(path)
 
 
-def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
-    """Run all enabled heuristic checks and return findings."""
+def _file_findings(active: list[FileDiff], config: Config) -> list[Finding]:
+    """Check file metadata and added lines in diff order."""
     findings: list[Finding] = []
-    active = [f for f in files if not config.is_ignored(f.path)]
     markers = config.check_enabled("todo-marker")
     debug = config.check_enabled("debug-print")
     secrets = config.check_enabled("possible-secret")
@@ -175,6 +178,13 @@ def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
                     )
                 )
 
+    return findings
+
+
+def run_checks(files: list[FileDiff], config: Config) -> list[Finding]:
+    """Check visible files first, then evaluate change volume and test coverage signals."""
+    active = [f for f in files if not config.is_ignored(f.path)]
+    findings = _file_findings(active, config)
     total_changed = sum(f.changes for f in active)
     if config.check_enabled("large-pr") and total_changed > config.large_pr_lines:
         findings.append(

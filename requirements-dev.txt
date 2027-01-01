@@ -1,5 +1,6 @@
 # Developer tools only. The package has no runtime dependencies.
 coverage==7.18.1
 mypy==2.5.0
+pylint==4.2.1
 ruff==0.17.8
 build==1.6.1

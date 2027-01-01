@@ -10,7 +10,7 @@ from .checks import Finding, run_checks
 from .config import ConfigError, load_config
 from .diff import FileDiff, parse_unified_diff
 from .labels import suggest_labels
-from .report import render_json, render_markdown
+from .report import render_comment, render_json, render_markdown
 from .sarif import render_sarif
 from .scoring import RiskScore, score_pr
 
@@ -23,6 +23,8 @@ class ReviewError(Exception):
 
 @dataclass
 class Review:
+    """All output formats and the risk gate share these analysis results."""
+
     files: list[FileDiff]
     findings: list[Finding]
     score: RiskScore
@@ -30,26 +32,23 @@ class Review:
     ai: AIReview
 
     def render(self, output_format: str) -> str:
+        """Render Markdown, bounded comment Markdown, JSON or SARIF without reanalysis."""
         if output_format == "sarif":
             return render_sarif(self.findings, self.score)
         if output_format == "json":
             return render_json(self.files, self.findings, self.score, self.labels, self.ai)
-        return render_markdown(
-            self.files,
-            self.findings,
-            self.score,
-            self.labels,
-            self.ai,
-            for_comment=output_format == "comment",
-        )
+        renderer = render_comment if output_format == "comment" else render_markdown
+        return renderer(self.files, self.findings, self.score, self.labels, self.ai)
 
     def exit_code(self, fail_on: str) -> int:
+        """Return 1 at or above the requested risk threshold, otherwise 0."""
         if fail_on == "never":
             return 0
         return int(_RISK_ORDER[self.score.level] >= _RISK_ORDER[fail_on])
 
 
 def analyze(diff_text: str, config_path: str | Path | None = None, no_ai: bool = False) -> Review:
+    """Analyze a patch once, keeping optional external input out of the score."""
     try:
         config = load_config(config_path)
     except ConfigError as exc:

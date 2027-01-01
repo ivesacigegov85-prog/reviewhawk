@@ -14,7 +14,8 @@ _RULES: dict[str, list[tuple[str, int]]] = {
     ],
     "bug": [
         (
-            r"\b(?:bugs?|crash(?:es|ed|ing)?|tracebacks?|regressions?|not working)\b|崩溃|闪退|报错|故障|无法使用",
+            r"\b(?:bugs?|crash(?:es|ed|ing)?|tracebacks?|regressions?|not working)\b"
+            r"|崩溃|闪退|报错|故障|无法使用",
             3,
         ),
         (r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ure)?|broken)\b|异常|失败|错误|卡死", 2),
@@ -40,6 +41,8 @@ _RULES: dict[str, list[tuple[str, int]]] = {
 
 @dataclass
 class TriageResult:
+    """Winning label, share of total weight and nonzero scores by label."""
+
     label: str
     confidence: float  # 0.0 - 1.0
     scores: dict[str, int]

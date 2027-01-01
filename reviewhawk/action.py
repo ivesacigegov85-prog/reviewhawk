@@ -10,6 +10,7 @@ from .engine import ReviewError, analyze
 
 
 def run(directory: Path, workspace: Path, config: str, fail_on: str, output: Path) -> int:
+    """Write all three reports and append step outputs before applying the risk gate."""
     if fail_on not in {"never", "medium", "high"}:
         raise ReviewError("fail-on must be never, medium or high")
     patch = (directory / "reviewhawk.patch").read_text(encoding="utf-8", errors="replace")
@@ -40,6 +41,7 @@ def run(directory: Path, workspace: Path, config: str, fail_on: str, output: Pat
 
 
 def main() -> int:
+    """Read the composite Action environment and translate setup errors to exit code 2."""
     try:
         return run(
             Path(os.environ["REVIEW_DIR"]),

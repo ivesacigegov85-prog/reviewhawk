@@ -77,7 +77,9 @@ def render_sarif(findings: list[Finding], score: RiskScore) -> str:
     }
     return json.dumps(
         {
-            "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json",
+            "$schema": (
+                "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json"
+            ),
             "version": "2.1.0",
             "runs": [run],
         },

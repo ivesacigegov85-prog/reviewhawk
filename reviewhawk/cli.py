@@ -100,6 +100,7 @@ def _cmd_triage(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Dispatch a CLI command and return its process exit code."""
     args = _build_parser().parse_args(argv)
     if args.command == "review":
         return _cmd_review(args)

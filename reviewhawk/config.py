@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 try:  # Python 3.11+
-    import tomllib
+    import tomllib as TOML
 except ModuleNotFoundError:  # Python 3.10 fallback: config file optional
-    tomllib = None  # type: ignore[assignment]
+    TOML = None  # type: ignore[assignment]
 
 DEFAULT_LABELS = {
     "size_s": "size/S",
@@ -39,9 +39,11 @@ class Config:
     labels: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LABELS))
 
     def is_ignored(self, path: str) -> bool:
+        """Match Git paths case-sensitively on every operating system."""
         return any(fnmatch.fnmatchcase(path, pat) for pat in self.ignore_paths)
 
     def check_enabled(self, check_id: str) -> bool:
+        """Enable checks unless their exact ID is listed in the configuration."""
         return check_id not in self.disabled_checks
 
 
@@ -52,17 +54,17 @@ def load_config(path: str | Path | None = None) -> Config:
     """
     cfg = Config()
     candidate = Path(path) if path else Path("reviewhawk.toml")
-    if tomllib is None or not candidate.is_file():
+    if TOML is None or not candidate.is_file():
         return cfg
     with candidate.open("rb") as fh:
-        data = tomllib.load(fh)
+        data = TOML.load(fh)
     section = data.get("reviewhawk", data)
     if not isinstance(section, dict):
         raise ConfigError("reviewhawk must be a TOML table")
     for name in ("max_line_length", "large_pr_lines"):
         if name in section:
             value = section[name]
-            if type(value) is not int or value < 0:
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ConfigError(f"{name} must be a non-negative integer")
             setattr(cfg, name, value)
     for name in ("ignore_paths", "disabled_checks"):
