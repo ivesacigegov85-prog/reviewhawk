@@ -59,6 +59,7 @@ def _completion(request: urllib.request.Request, timeout: float) -> str:
     content = json.loads(body.decode("utf-8"))["choices"][0]["message"]["content"]
     if not isinstance(content, str):
         raise TypeError("expected a text completion")
+    content.encode("utf-8")  # Reject unpaired surrogates before rendering or writing outputs.
     return content.strip()
 
 

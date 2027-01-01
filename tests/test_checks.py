@@ -1,4 +1,6 @@
+import json
 import unittest
+from pathlib import Path
 
 from reviewhawk.checks import run_checks
 from reviewhawk.config import Config
@@ -84,26 +86,34 @@ class TestChecks(unittest.TestCase):
         self.assertEqual(check_ids(diff_for("lib/main.py", ["old"], deleted=True)), [])
 
     def test_no_debug_warning_for_commented_diagnostics(self):
-        comments = ["// console.log(x)", "# breakpoint()", "  // debugger;", "# pdb.set_trace()"]
+        calls = ("console.log", "console.debug", "console.trace", "breakpoint", "pdb.set_trace")
+        comments = [f"{prefix} {call}()" for prefix in ("#", "  //") for call in calls]
+        comments.append("  // debugger;")
         self.assertEqual(check_ids(diff_for("docs/sample.txt", comments)), [])
 
     def test_placeholder_is_scoped_to_one_value(self):
         value = "aBcd1234" * 3
         for line in (
-            f'password = "{value}"  # example of a bad practice',
-            f'token = "your_token"; password = "{value}"',
-            f'{{"api_key": "{value}"}}',
-            f"const token = 'ghp_{value}{value}'",
-            f"key = 'sk-proj-{value}'",
-            f"prefix = 'github_pat_{value}{value}'",
-            f"sample = 'AKIA{value.upper()[:16]}'",
-            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            f"password = {json.dumps(value)}  # example of a bad practice",
+            f'token = "your_token"; password = {json.dumps(value)}',
+            json.dumps({"api_key": value}),
+            "const auth = " + json.dumps("ghp_" + value * 2),
+            "key = " + json.dumps("sk-proj-" + value),
+            "prefix = " + json.dumps("github_pat_" + value * 2),
+            "sample = " + json.dumps("AKIA" + value.upper()[:16]),
         ):
             with self.subTest(line=line):
                 self.assertEqual(check_ids(diff_for("settings.json", [line])), ["possible-secret"])
 
+    def test_private_key_headers_without_key_material(self):
+        for prefix in ("", "RSA ", "EC ", "OPENSSH ", "ENCRYPTED "):
+            header = f"-----BEGIN {prefix}PRIVATE KEY-----"
+            self.assertEqual(check_ids(diff_for("sample.pem", [header])), ["possible-secret"])
+
     def test_placeholder_and_indirection_near_misses(self):
         lines = [
+            json.dumps({"possible-secret": "A descriptive rule name"}),
+            json.dumps({"reset-password": "Request a reset"}),
             'password = "changeme"',
             'token = "xxxxxxxxxxxxxxxx"',
             'api_key = "example-key"',
@@ -112,6 +122,14 @@ class TestChecks(unittest.TestCase):
             'password = "short"',
         ]
         self.assertEqual(check_ids(diff_for("settings.json", lines)), [])
+
+    def test_quoted_credential_names_must_match_the_entire_field(self):
+        for name in ("access_token", "api-key", "secret", "password", "auth-token"):
+            assignment = json.dumps({name: "abc" * 5})
+            with self.subTest(name=name):
+                self.assertEqual(
+                    check_ids(diff_for("tests/config.json", [assignment])), ["possible-secret"]
+                )
 
     def test_all_rules_can_be_disabled(self):
         config = Config(
@@ -128,11 +146,12 @@ class TestChecks(unittest.TestCase):
             max_line_length=1,
             large_pr_lines=1,
         )
-        text = (
-            diff_for("src/a.py", ['password = "abc123456"', "print(1) # TODO"])
-            + diff_for("tests/test_a.py", ["old"], deleted=True)
-            + "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n"
+        sample = Path(__file__).parents[1] / "examples" / "sample.patch"
+        text = sample.read_text(encoding="utf-8") + diff_for(
+            "tests/test_a.py", ["old"], deleted=True
         )
+        enabled = Config(max_line_length=1, large_pr_lines=1)
+        self.assertEqual(set(check_ids(text, enabled)), config.disabled_checks)
         self.assertEqual(check_ids(text, config), [])
 
     def test_size_threshold_uses_active_files_in_both_directions(self):

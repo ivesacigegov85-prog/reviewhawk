@@ -99,7 +99,8 @@ def _summary(files: list[FileDiff], score: RiskScore) -> str:
     return (
         "## 🦅 ReviewHawk report\n\n"
         f"**Risk:** {_RISK_ICON[score.level]} {score.level} ({score.points} points)\n"
-        f"**Files changed:** {len(files)} (+{total_add} / -{total_del})"
+        f"**Files changed:** {len(files)} (+{total_add} / -{total_del})\n\n"
+        "Risk points accumulate with no upper limit. Low 0–19 · medium 20–49 · high 50+."
     )
 
 

@@ -1,6 +1,7 @@
+import difflib
 import unittest
 
-from reviewhawk.diff import parse_unified_diff
+from reviewhawk.diff import DiffError, parse_unified_diff
 
 SAMPLE = """\
 diff --git a/src/app.py b/src/app.py
@@ -66,6 +67,24 @@ class TestDiffParser(unittest.TestCase):
 
     def test_empty_diff(self):
         self.assertEqual(parse_unified_diff(""), [])
+
+    def test_generated_patches_match_the_original_line_numbers(self):
+        original = [f"line {i}\n" for i in range(80)]
+        for context in (0, 1, 3, 20):
+            for offset in range(0, 17):
+                revised = original.copy()
+                revised[offset : offset + 2] = ["++ looks like a header\n", "新增行\n", "\n"]
+                revised[60:61] = ["changed\n"]
+                patch = "".join(
+                    difflib.unified_diff(original, revised, "a/doc", "b/doc", n=context)
+                )
+                with self.subTest(context=context, offset=offset):
+                    (file,) = parse_unified_diff(patch)
+                    self.assertEqual((file.additions, file.deletions), (4, 3))
+                    for line in file.removed_lines:
+                        self.assertEqual(line.content + "\n", original[line.old_lineno - 1])
+                    for line in file.added_lines:
+                        self.assertEqual(line.content + "\n", revised[line.new_lineno - 1])
 
     def test_unrecognized_git_metadata_does_not_inherit_the_previous_file(self):
         files = parse_unified_diff(
@@ -164,11 +183,10 @@ class TestDiffParser(unittest.TestCase):
         self.assertFalse(file.is_rename)
         self.assertEqual((file.old_path, file.path), ("src/base.py", "src/copy.py"))
 
-    def test_excessively_long_hunk_numbers_do_not_crash(self):
-        (file,) = parse_unified_diff(
-            "--- a/test.py\n+++ b/test.py\n@@ -1 +" + "9" * 5000 + " @@\n+bad\n"
-        )
-        self.assertFalse(file.hunks)
+    def test_unsupported_ranges_are_reported_without_echoing_input(self):
+        for header in ("@@ -1 +" + "9" * 5000 + " @@", "@@ malformed @@", "@@@ -1 -1 +1 @@@"):
+            with self.assertRaisesRegex(DiffError, "^invalid or unsupported unified diff hunk$"):
+                parse_unified_diff(f"--- a/test.py\n+++ b/test.py\n{header}\n+bad\n")
 
 
 if __name__ == "__main__":

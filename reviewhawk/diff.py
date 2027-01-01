@@ -15,6 +15,21 @@ _ESCAPE = re.compile(rb'\\([0-3][0-7]{2}|[abfnrtv"\\])')
 _ESCAPES = dict(zip(b'abfnrtv"\\', b'\a\b\f\n\r\t\v"\\', strict=True))
 
 
+class DiffError(ValueError):
+    """An unsupported patch structure that must not be treated as a clean review."""
+
+
+def _lines(text: str) -> Iterator[str]:
+    # str.splitlines() treats form feeds and Unicode separators as line breaks.
+    # A cursor avoids holding a second copy of every record for the whole parse.
+    start = 0
+    while (end := text.find("\n", start)) >= 0:
+        yield text[start:end].removesuffix("\r")
+        start = end + 1
+    if start < len(text):
+        yield text[start:].removesuffix("\r")
+
+
 @dataclass(slots=True)
 class LineChange:
     """A single added or removed line."""
@@ -164,6 +179,8 @@ def _metadata(file: FileDiff, line: str) -> None:
         file.new_path = _unquote(line.split(" ", 2)[2])
     elif line.startswith(("Binary files ", "GIT binary patch")):
         file.is_binary = True
+    elif line.startswith("@@"):
+        raise DiffError("invalid or unsupported unified diff hunk")
 
 
 def parse_unified_diff(text: str) -> list[FileDiff]:
@@ -173,14 +190,13 @@ def parse_unified_diff(text: str) -> list[FileDiff]:
     reader: _HunkReader | None = None
     seen_header = False
 
-    # Only LF and CRLF delimit records. str.splitlines() also splits source
-    # text at form feeds and Unicode line separators.
-    for raw in text.split("\n"):
-        line = raw.removesuffix("\r")
+    for line in _lines(text):
         if reader is not None and reader.consume(line):
             continue
         reader = None
 
+        if line.startswith(("diff --cc ", "diff --combined ")):
+            raise DiffError("combined merge diff unsupported, supply a two-way unified diff")
         if line.startswith("diff --git "):
             current = _git_file(line[11:])
             if current is not None:

@@ -80,6 +80,26 @@ class TestCommands(unittest.TestCase):
         self.assertIn("No heuristic findings", out)
         self.assertNotIn("Riskiest files", out)
 
+    def test_non_patch_input_cannot_pass_a_gate_or_reach_a_provider(self) -> None:
+        for text in (
+            "src/main.py | 10 +++++-----\n",
+            "diff --cc a.py\n--- a/a.py\n+++ b/a.py\n@@@ -1 -1 +1 @@@\n++some code\n",
+        ):
+            with self.subTest(text=text), patch("reviewhawk.engine.ai_review") as send:
+                status, out, err = invoke("review", "--diff", "-", "--fail-on", "high", stdin=text)
+                self.assertEqual((status, out), (2, ""))
+                self.assertIn("unified diff", err)
+                self.assertNotIn("some code", err)
+                send.assert_not_called()
+
+    def test_explicit_config_path_does_not_silently_select_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch("reviewhawk.engine.ai_review") as send:
+            config = str(Path(tmp) / "missing.toml")
+            status, out, err = invoke("review", "--diff", "-", "--config", config, stdin=SAMPLE)
+            self.assertEqual((status, out), (2, ""))
+            self.assertIn("cannot read config", err)
+            send.assert_not_called()
+
     def test_triage_human_output(self) -> None:
         self.assertEqual(
             invoke("triage", "--title", "Crash"), (0, "label: bug\nconfidence: 1.000\n", "")
@@ -171,17 +191,19 @@ class TestCommands(unittest.TestCase):
 
 class TestProvider(unittest.TestCase):
     def test_credentials_in_context_or_removed_lines_prevent_transmission(self) -> None:
-        value = "cred-" + "a" * 28
+        value = json.dumps("cred-" + "a" * 28)
+        provider_key = "only-for-provider-tests"
+        pem_type = "PRIVATE KEY"
         for diff in (
             SAMPLE,
-            f'-password = "{value}"',
-            f' token = "{value}"',
-            "+-----BEGIN PRIVATE KEY-----",
-            f"+{value}",
+            f"-password = {value}",
+            f" token = {value}",
+            f"+-----BEGIN {pem_type}-----",
+            f"+{provider_key}",
         ):
             with (
                 self.subTest(diff=diff),
-                patch.dict(os.environ, {"OPENAI_API_KEY": value}, clear=True),
+                patch.dict(os.environ, {"OPENAI_API_KEY": provider_key}, clear=True),
                 patch("urllib.request.urlopen") as send,
             ):
                 result = ai_review(diff)
@@ -189,6 +211,7 @@ class TestProvider(unittest.TestCase):
                 self.assertIsNone(result.text)
                 self.assertIn("skipped", result.note)
                 self.assertNotIn(value, result.note)
+                self.assertNotIn(provider_key, result.note)
 
     def test_ignored_files_and_renames_stay_local(self) -> None:
         cfg = load_config()
@@ -273,6 +296,7 @@ class TestProvider(unittest.TestCase):
             b"{}",
             b'{"choices":[]}',
             b'{"choices":[{"message":{"content":null}}]}',
+            b'{"choices":[{"message":{"content":"\\ud800"}}]}',
             b'{"choices":[{"message":{"content":"  "}}]}',
         ]:
             with (

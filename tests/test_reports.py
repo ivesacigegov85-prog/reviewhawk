@@ -61,7 +61,8 @@ class TestReports(unittest.TestCase):
     def test_action_bounds_utf8_comment_and_preserves_complete_json(self):
         count = 1300
         source = f"--- a/审查.py\n+++ b/审查.py\n@@ -0,0 +1,{count + 1} @@\n"
-        source += "+# TODO\n" * count + '+password = "abc123456789"\n'
+        source += ("+" + "文" * 121 + "\n") * count
+        source += f"+password = {json.dumps('abc' * 4)}\n"
         with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"OPENAI_API_KEY": ""}):
             root = Path(tmp)
             output = root / "outputs"

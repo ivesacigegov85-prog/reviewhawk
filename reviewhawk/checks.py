@@ -36,8 +36,9 @@ _DEBUG_PATTERNS = [
     (re.compile(r"\bbreakpoint\s*\(\s*\)"), "breakpoint()"),
 ]
 _ASSIGNMENT = re.compile(
-    r"""(?i)\b(?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|token)\b"""
-    r"""['"]?\s*[:=]\s*(?P<quote>['"])(?P<value>[^'"\r\n]{8,})(?P=quote)"""
+    r"""(?i)(?P<key_quote>['"]?)\b"""
+    r"""(?:api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|token)\b"""
+    r"""(?P=key_quote)\s*[:=]\s*(?P<quote>['"])(?P<value>[^'"\r\n]{8,})(?P=quote)"""
 )
 _PLACEHOLDER = re.compile(
     r"(?i)^(?:example|placeholder|your[_-]|xxxx|changeme|dummy|sample|test[_-]?key|\$\{)"

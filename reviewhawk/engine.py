@@ -8,7 +8,7 @@ from pathlib import Path
 from .ai import AIReview, ai_review
 from .checks import Finding, run_checks
 from .config import ConfigError, load_config
-from .diff import FileDiff, parse_unified_diff
+from .diff import DiffError, FileDiff, parse_unified_diff
 from .labels import suggest_labels
 from .report import render_comment, render_json, render_markdown
 from .sarif import render_sarif
@@ -50,6 +50,8 @@ class Review:
 def analyze(diff_text: str, config_path: str | Path | None = None, no_ai: bool = False) -> Review:
     """Analyze a patch once, keeping optional external input out of the score."""
     try:
+        if config_path and not Path(config_path).is_file():
+            raise ConfigError("the specified file does not exist or is not a regular file")
         config = load_config(config_path)
     except ConfigError as exc:
         raise ReviewError(f"cannot read config: {exc}") from exc
@@ -57,7 +59,12 @@ def analyze(diff_text: str, config_path: str | Path | None = None, no_ai: bool =
         # An invalid TOML value may include private data. Keep it out of job logs.
         raise ReviewError(f"cannot read config ({type(exc).__name__})") from exc
 
-    files = parse_unified_diff(diff_text)
+    try:
+        files = parse_unified_diff(diff_text)
+    except DiffError as exc:
+        raise ReviewError(str(exc)) from exc
+    if not files and diff_text.strip():
+        raise ReviewError("no unified diff found, check the input or run git diff --no-color")
     findings = run_checks(files, config)
     score = score_pr(files, findings)
     labels = suggest_labels(files, findings, config)

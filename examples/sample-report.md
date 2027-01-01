@@ -2,6 +2,8 @@
 
 **Risk:** 🔴 high (73 points)
 **Files changed:** 3 (+6 / -0)
+
+Risk points accumulate with no upper limit. Low 0–19 · medium 20–49 · high 50+.
 **Suggested labels:** `size/S`, `needs-tests`, `security-review`
 
 ### Findings
