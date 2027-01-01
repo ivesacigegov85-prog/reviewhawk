@@ -2,6 +2,10 @@
 
 [README](../README.md) · [中文](../README.zh-CN.md) · [Development](development.md) · [PR checks][checks]
 
+[v0.2.0 release](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.2.0) ·
+[CI for the published commit](https://github.com/ivesacigegov85-prog/reviewhawk/actions/runs/53179219037) ·
+[SHA-256 checksums](https://github.com/ivesacigegov85-prog/reviewhawk/releases/download/v0.2.0/SHA256SUMS.txt)
+
 **项目质量**按下表的实际检查结果衡量。**PR 风险**按问题累加，数值越低越好，详见[风险规则](configuration.md#checks-and-scoring)。
 覆盖率表示测试执行到了哪些代码，不能保证每个判断都正确。下表是发布时的结果，最新状态请看 [CI][ci]。
 
