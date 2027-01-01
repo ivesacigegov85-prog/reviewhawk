@@ -28,10 +28,16 @@ release timing with the reporter.
 
 The CLI reads `OPENAI_API_KEY` from the environment. Use `--no-ai` for a local review,
 and leave the Action's `openai-api-key` blank to disable remote calls. When enabled,
-up to 60,000 characters of the original diff may be sent to the selected provider,
-including ignored files. Configure only a trusted HTTPS base URL. The released
-v0.1.1 Action can send two requests for one PR. The single-pass adapter in this
-source tree uses one.
+up to 60,000 characters of the original diff may be sent to the selected provider.
+Use a trusted HTTPS endpoint and keep sensitive changes offline.
+
+Starting in v0.2.0, the Action requests at most one review per run. Matching an ignored
+old or new path skips the entire request. The outgoing text is also checked for credentials,
+including in context and deletions. This screening is heuristic and may miss confidential
+data. The CLI's SARIF mode always runs offline. Provider output is shown as literal text in
+Markdown. Treat all generated files as sensitive when deciding where to upload them.
+
+Earlier tags can transmit ignored files and make two requests. Upgrade before enabling AI.
 
 If a real credential appears in a diff, revoke or rotate it through its provider.
 Removing it from the latest commit alone does not revoke it.

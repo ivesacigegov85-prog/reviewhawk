@@ -12,8 +12,9 @@ source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 ruff check .
 ruff format --check .
+python -m pylint reviewhawk
 mypy
-python -m coverage run -m unittest discover -s tests -v
+python -W error -m coverage run -m unittest discover -s tests -v
 python -m coverage report
 python -m reviewhawk review --diff examples/sample.patch --no-ai
 python -m build
@@ -29,10 +30,12 @@ The distribution reads its version from [reviewhawk/__init__.py](../reviewhawk/_
 - The example report doubles as a snapshot. To regenerate it, unset `OPENAI_API_KEY` and run
   `python -m reviewhawk review --diff examples/sample.patch --output examples/sample-report.md`
   from a clean checkout with no local TOML. Review the diff before committing.
-- The [CI workflow](../.github/workflows/ci.yml) runs the suite on 3.10–3.15. On 3.10, tests that require
-  the standard-library TOML parser skip. Coverage on 3.12 includes branches and fails below 80%.
-- The quality job caches pip downloads by the development requirements, builds a wheel and runs
-  the installed entry point outside the source tree. A PR-only, read-only job runs the local composite Action.
+- The [CI workflow](../.github/workflows/ci.yml) tests Python 3.10–3.15 on Linux and 3.12 on Windows.
+  On 3.10, tests that require the standard-library TOML parser skip. CI treats warnings as errors.
+  Python 3.12 must cover 100% of statements and branches. See [release measurements](quality.md).
+- The quality job builds both archives, reruns the suite in the extracted source distribution
+  and exercises the installed wheel away from the checkout. A read-only PR job checks that
+  the local composite Action returns consistent risk and label outputs across formats.
 - After modifying workflows, run `actionlint` and check the [copyable example](../examples/reviewhawk.yml).
   The publishing workflow must use a trusted release. Keep optional keys out of PR test jobs.
 

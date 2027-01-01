@@ -45,9 +45,15 @@ jobs:
           echo '### Python 3.12 coverage by module' >> "$GITHUB_STEP_SUMMARY"
           python -m coverage report --format=markdown | tee -a "$GITHUB_STEP_SUMMARY"
         shell: bash
-      - name: Install and run the wheel away from the source tree
+      - name: Build both archives and retest the extracted source distribution
         run: |
           python -m build
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
+          cd "$RUNNER_TEMP/sdist"
+          python -W error -m unittest discover -s tests
+      - name: Install and run the wheel away from the source tree
+        run: |
           python -m pip install --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
           reviewhawk --version

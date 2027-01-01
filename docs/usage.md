@@ -28,7 +28,7 @@ python -c 'import json; r = json.load(open("report.json", encoding="utf-8")); pr
 
 | JSON field | Meaning |
 | --- | --- |
-| `risk` | Object with `level`, integer `points` and ordered `reasons` |
+| `risk` | `level`, integer `points`, ordered `reasons` and `per_file` scores for paths with points |
 | `labels` | List of suggested label strings |
 | `files` | Path, additions, deletions and binary/new/deleted/rename flags per file |
 | `findings` | Check ID, severity, path, message and nullable new line number |
@@ -46,15 +46,31 @@ The destination directory must exist. The report is written before the gate is e
 
 The default `--fail-on never` is advisory. The sample returns 1 with `--fail-on high`.
 
+## Export line findings for code scanning
+
+```bash
+python -m reviewhawk review --diff examples/sample.patch --format sarif --output review.sarif
+```
+
+This command always stays offline and writes [SARIF 2.1.0][sarif]. The example produces
+three results at lines 11–13 of `src/auth.py`. File paths are relative, UTF-8 percent-encoded URIs.
+Binary, deleted-file and PR-wide findings have no new line. They count toward the gate and
+`runs[0].properties.unlocatedFindings`. JSON retains their full details. The export includes
+neither source snippets nor provider commentary. Upload to a scanning service is a separate step.
+
+[sarif]: https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support
+
 ## Triage an issue
 
 ```bash
 python -m reviewhawk triage --title "Crash on save" --body "Traceback attached" --format json
+python -m reviewhawk triage --title "保存时崩溃" --format json
 ```
 
 The default format is `text`. JSON contains `label`, `confidence` and the nonzero
 `scores`. Possible labels are `bug`, `enhancement`, `documentation`, `security` and
-`question`. This command classifies English input locally and makes no changes on GitHub.
+`question`. English and Simplified Chinese are classified locally without changing GitHub.
+Both examples above return `bug`. Confidence measures the share of matching keyword weight.
 
 ## Run on GitHub
 
@@ -73,8 +89,15 @@ include the CLI. The composite Action reads a pull request event and uses the jo
 | Output | Example |
 | --- | --- |
 | `report-path` | Absolute Markdown path on this job's runner |
+| `json-path` | Full JSON report on the same runner |
+| `sarif-path` | SARIF 2.1.0 file on the same runner |
 | `risk` | `high` |
+| `risk-points` | `73` |
 | `labels` | `size/S,needs-tests,security-review` |
+
+Version 0.2.0 adds `json-path`, `sarif-path` and `risk-points`. The Action limits Markdown to
+60,000 UTF-8 bytes. If a report is longer, the comment shows higher-severity findings first.
+Use `json-path` for the complete review. The CLI's Markdown has no comment size limit.
 
 For repository configuration, check out a trusted revision **before** the Action and add
 `config: reviewhawk.toml` under `with`. For example, set `ref: ${{ github.event.pull_request.base.sha }}`
@@ -90,6 +113,7 @@ before enabling writes or AI.
 ## Troubleshooting
 
 - Missing diff on a push event — run the Action on `pull_request`. The CLI works with any local diff.
-- Configuration had no effect — verify the path, checkout step and Python version. A missing file uses defaults.
+- Configuration had no effect — verify the path, checkout step and Python version.
+- Invalid input — use `git diff --no-color base...head`. A diffstat or combined merge diff returns exit 2.
 - Unexpected label on an ignored file — exclusions scope checks only. Read [the reference](configuration.md).
 - A comment fails with 403 — check job token permissions and repository policy. Keep fork workflows read-only.

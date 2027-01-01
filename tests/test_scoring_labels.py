@@ -1,4 +1,5 @@
 import unittest
+from itertools import combinations
 
 from reviewhawk.checks import Finding, run_checks
 from reviewhawk.config import Config
@@ -16,6 +17,37 @@ def make_diff(path, n_added):
 
 
 class TestScoring(unittest.TestCase):
+    def test_every_combination_of_documented_weights(self):
+        weights = {
+            "possible-secret": 40,
+            "deleted-tests": 25,
+            "missing-tests": 15,
+            "large-pr": 15,
+            "debug-print": 10,
+            "binary-file": 5,
+            "todo-marker": 3,
+            "long-line": 1,
+        }
+        files = parse_unified_diff(make_diff("a.py", 1))
+        for length in range(len(weights) + 1):
+            for ids in combinations(weights, length):
+                with self.subTest(checks=ids):
+                    findings = [Finding(check, "info", "a.py", "") for check in ids]
+                    score = score_pr(files, findings)
+                    expected = sum(weights[check] for check in ids)
+                    self.assertEqual(score.points, expected)
+                    self.assertEqual(sum(f.points for f in score.per_file), expected)
+                    self.assertEqual(len(score.reasons), len(ids))
+                    level = "high" if expected >= 50 else "medium" if expected >= 20 else "low"
+                    self.assertEqual(score.level, level)
+
+    def test_low_severity_caps_do_not_limit_high_severity_findings(self):
+        ids = ("todo-marker", "long-line", "debug-print", "possible-secret", "deleted-tests")
+        findings = [Finding(check, "info", "a.py", "") for _ in range(20) for check in ids]
+        score = score_pr([], findings)
+        self.assertEqual(score.points, 9 + 10 + 30 + 20 * (40 + 25))
+        self.assertEqual(len(score.reasons), 3 + 10 + 3 + 20 * 2)
+
     def test_boundaries_and_pr_scoped_reasons(self):
         for points, level in ((19, "low"), (20, "medium"), (49, "medium"), (50, "high")):
             with self.subTest(points=points):

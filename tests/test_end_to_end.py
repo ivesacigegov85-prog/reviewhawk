@@ -60,7 +60,9 @@ class TestCommands(unittest.TestCase):
         self.assertEqual(out, (EXAMPLES / "sample-report.md").read_text(encoding="utf-8"))
 
     def test_json_no_ai_and_stable_output(self) -> None:
-        with patch("reviewhawk.engine.ai_review") as completion:
+        with patch(
+            "reviewhawk.engine.ai_review", return_value=AIReview("unexpected", "ok")
+        ) as completion:
             status, out, err = invoke(
                 "review", "--diff", "-", "--format", "json", "--no-ai", stdin=SAMPLE
             )
@@ -226,6 +228,19 @@ class TestProvider(unittest.TestCase):
         review.assert_not_called()
         self.assertIn("ignored", result.ai.note)
 
+    def test_disabling_a_local_rule_never_weakens_provider_screening(self) -> None:
+        cfg = load_config()
+        cfg.disabled_checks.add("possible-secret")
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "only-for-provider-tests"}, clear=True),
+            patch("reviewhawk.engine.load_config", return_value=cfg),
+            patch("urllib.request.urlopen") as send,
+        ):
+            result = analyze(SAMPLE)
+        send.assert_not_called()
+        self.assertNotIn("possible-secret", {f.check_id for f in result.findings})
+        self.assertIn("possible credentials", result.ai.note)
+
     def test_unsafe_endpoint_falls_back_before_network_io(self) -> None:
         for url in (
             "invalid",
@@ -325,6 +340,35 @@ class TestAction(unittest.TestCase):
         self.directory = Path(tmp.name)
         self.output = self.directory / "outputs"
         (self.directory / "reviewhawk.patch").write_text(SAMPLE, encoding="utf-8")
+
+    def test_sensitive_test_fixture_still_fails_the_gate_and_never_leaves_the_runner(self):
+        # Build three distinct synthetic assignments, all inside a test file.
+        values = [f"synthetic-{i:04d}" for i in range(3)]
+        body = "".join(f"+settings = {json.dumps({'password': value})}\n" for value in values)
+        patch_text = "--- /dev/null\n+++ b/tests/fixture.py\n@@ -0,0 +1,3 @@\n" + body
+        (self.directory / "reviewhawk.patch").write_text(patch_text, encoding="utf-8")
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "only-for-provider-tests"}, clear=True),
+            patch("urllib.request.urlopen") as send,
+        ):
+            status = run(self.directory, self.directory, "", "high", self.output)
+        send.assert_not_called()
+        self.assertEqual(status, 1)
+        outputs = dict(
+            row.split("=", 1) for row in self.output.read_text(encoding="utf-8").splitlines()
+        )
+        self.assertEqual((outputs["risk"], outputs["risk-points"]), ("high", "120"))
+        self.assertIn("security-review", outputs["labels"])
+        reports = {
+            key: Path(outputs[key]).read_text(encoding="utf-8")
+            for key in ("json-path", "report-path", "sarif-path")
+        }
+        for text in reports.values():
+            for value in values:
+                self.assertNotIn(value, text)
+        data = json.loads(reports["json-path"])
+        self.assertEqual([f["line"] for f in data["findings"]], [1, 2, 3])
+        self.assertEqual(len(json.loads(reports["sarif-path"])["runs"][0]["results"]), 3)
 
     def test_one_provider_call_both_reports_and_gated_outputs(self) -> None:
         self.output.write_text("previous=value\n", encoding="utf-8")

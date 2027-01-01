@@ -23,6 +23,8 @@ reviewhawk = "reviewhawk.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ivesacigegov85-prog/reviewhawk"
+Documentation = "https://github.com/ivesacigegov85-prog/reviewhawk/blob/main/docs/usage.md"
+Changelog = "https://github.com/ivesacigegov85-prog/reviewhawk/blob/main/CHANGELOG.md"
 Issues = "https://github.com/ivesacigegov85-prog/reviewhawk/issues"
 
 [tool.setuptools]
