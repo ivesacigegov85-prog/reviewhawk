@@ -44,6 +44,49 @@ class TestTriage(unittest.TestCase):
         r = classify_issue("Hello there")
         self.assertEqual(r.confidence, 0.0)
 
+    def test_simplified_chinese_and_mixed_titles(self):
+        cases = {
+            "bug": ["保存时崩溃", "加载配置失败", "导出时出现异常", "执行时出现Error"],
+            "security": ["日志泄露了密码", "发现安全漏洞", "用户可以越权访问", "修复CVE-2026-01"],
+            "documentation": ["文档有错别字", "更新使用示例", "安装教程", "README中链接过期"],
+            "enhancement": [
+                "希望支持批量导出",
+                "功能请求：增加深色模式",
+                "建议增加快捷键",
+                "优化启动速度",
+            ],
+            "question": [
+                "如何安装？",
+                "请问配置放在哪里",
+                "怎么使用这个工具",
+                "为什么要设置这个值？",
+            ],
+        }
+        for label, titles in cases.items():
+            for title in titles:
+                with self.subTest(title=title):
+                    result = classify_issue(title)
+                    self.assertEqual(result.label, label)
+                    self.assertGreater(result.confidence, 0)
+
+    def test_english_inflections_without_substring_false_positives(self):
+        for title, expected in (
+            ("Crashes after installing updates", "bug"),
+            ("Multiple vulnerabilities", "security"),
+            ("Enhancements", "enhancement"),
+            ("Fix typos in examples", "documentation"),
+            ("How to set up the debugger?", "question"),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(classify_issue(title).label, expected)
+        self.assertEqual(classify_issue("debugging a helpful bugle").scores, {})
+
+    def test_weighted_scores_confidence_and_stable_ties(self):
+        result = classify_issue("BUG", "文档文档")
+        self.assertEqual(result.scores, {"bug": 6, "documentation": 6})
+        self.assertEqual((result.label, result.confidence), ("bug", 0.5))
+        self.assertEqual(classify_issue("XSS", "crash").confidence, 0.667)
+
 
 class TestConfig(unittest.TestCase):
     @unittest.skipUnless(sys.version_info >= (3, 11), "tomllib requires Python 3.11+")
@@ -78,20 +121,10 @@ class TestAI(unittest.TestCase):
     def test_ai_success_mocked(self):
         payload = json.dumps({"choices": [{"message": {"content": "- Looks risky."}}]}).encode()
 
-        class FakeResponse:
-            def read(self):
-                return payload
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                return False
-
         env = {"OPENAI_API_KEY": "test-key-not-real", "REVIEWHAWK_MODEL": "test-model"}
         with (
             mock.patch.dict(os.environ, env, clear=True),
-            mock.patch("urllib.request.urlopen", return_value=FakeResponse()) as mocked,
+            mock.patch("urllib.request.urlopen", return_value=io.BytesIO(payload)) as mocked,
         ):
             result = ai_review(PATCH)
         self.assertEqual(result.text, "- Looks risky.")

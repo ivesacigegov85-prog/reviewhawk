@@ -11,6 +11,7 @@ from .config import ConfigError, load_config
 from .diff import FileDiff, parse_unified_diff
 from .labels import suggest_labels
 from .report import render_json, render_markdown
+from .sarif import render_sarif
 from .scoring import RiskScore, score_pr
 
 _RISK_ORDER = {"low": 0, "medium": 1, "high": 2}
@@ -29,8 +30,18 @@ class Review:
     ai: AIReview
 
     def render(self, output_format: str) -> str:
-        renderer = render_json if output_format == "json" else render_markdown
-        return renderer(self.files, self.findings, self.score, self.labels, self.ai)
+        if output_format == "sarif":
+            return render_sarif(self.findings, self.score)
+        if output_format == "json":
+            return render_json(self.files, self.findings, self.score, self.labels, self.ai)
+        return render_markdown(
+            self.files,
+            self.findings,
+            self.score,
+            self.labels,
+            self.ai,
+            for_comment=output_format == "comment",
+        )
 
     def exit_code(self, fail_on: str) -> int:
         if fail_on == "never":
@@ -51,5 +62,12 @@ def analyze(diff_text: str, config_path: str | Path | None = None, no_ai: bool =
     findings = run_checks(files, config)
     score = score_pr(files, findings)
     labels = suggest_labels(files, findings, config)
-    ai = AIReview(None, "AI review skipped: --no-ai given.") if no_ai else ai_review(diff_text)
+    if no_ai:
+        ai = AIReview(None, "AI review skipped: --no-ai given.")
+    elif config.ignore_paths and any(
+        config.is_ignored(path) for f in files for path in (f.old_path, f.new_path) if path
+    ):
+        ai = AIReview(None, "AI review skipped: the diff includes an ignored path.")
+    else:
+        ai = ai_review(diff_text)
     return Review(files, findings, score, labels, ai)

@@ -5,53 +5,35 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+# ASCII word boundaries keep "debug" out of "bug" while matching "出现Error".
+# Rule order also defines the tie-break, independent of input language.
 _RULES: dict[str, list[tuple[str, int]]] = {
     "security": [
-        ("security", 3),
-        ("vulnerability", 3),
-        ("cve", 3),
-        ("xss", 3),
-        ("injection", 2),
-        ("leak", 2),
-        ("credential", 2),
-        ("exploit", 3),
+        (r"\b(?:security|vulnerabilit(?:y|ies)|cve|xss|exploits?)\b|漏洞|越权|泄露|泄漏密钥", 3),
+        (r"\b(?:injections?|leaks?|credentials?)\b|注入|安全风险", 2),
     ],
     "bug": [
-        ("bug", 3),
-        ("crash", 3),
-        ("error", 2),
-        ("exception", 2),
-        ("traceback", 3),
-        ("fails", 2),
-        ("broken", 2),
-        ("regression", 3),
-        ("not working", 3),
-        ("unexpected", 1),
+        (
+            r"\b(?:bugs?|crash(?:es|ed|ing)?|tracebacks?|regressions?|not working)\b|崩溃|闪退|报错|故障|无法使用",
+            3,
+        ),
+        (r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ure)?|broken)\b|异常|失败|错误|卡死", 2),
+        (r"\bunexpected\b", 1),
     ],
     "documentation": [
-        ("documentation", 3),
-        ("docs", 2),
-        ("readme", 2),
-        ("typo", 2),
-        ("example", 1),
-        ("tutorial", 2),
+        (r"\bdocumentation\b|文档|错别字", 3),
+        (r"\b(?:docs?|readme|typos?|tutorials?)\b|教程|示例|说明书", 2),
+        (r"\bexamples?\b", 1),
     ],
     "enhancement": [
-        ("feature request", 3),
-        ("enhancement", 3),
-        ("add support", 2),
-        ("would be nice", 2),
-        ("proposal", 2),
-        ("improve", 1),
-        ("suggestion", 2),
+        (r"\b(?:feature requests?|enhancements?)\b|功能请求|新功能|希望支持", 3),
+        (r"\b(?:add support|would be nice|proposals?|suggestions?)\b|建议|增加|新增|优化", 2),
+        (r"\bimprove(?:s|d|ments?)?\b|改进", 1),
     ],
     "question": [
-        ("how do i", 3),
-        ("how to", 2),
-        ("question", 2),
-        ("why does", 2),
-        ("help", 1),
-        ("?", 1),
+        (r"\bhow do i\b|如何|怎么|请问", 3),
+        (r"\b(?:how to|questions?|why does)\b|为什么|求助", 2),
+        (r"\bhelp\b|[?？]", 1),
     ],
 }
 
@@ -74,10 +56,9 @@ def classify_issue(title: str, body: str = "") -> TriageResult:
     scores: dict[str, int] = {}
     for label, rules in _RULES.items():
         score = 0
-        for keyword, weight in rules:
-            pattern = re.escape(keyword)
-            score += weight * 2 * len(re.findall(pattern, title_l))
-            score += weight * len(re.findall(pattern, body_l))
+        for pattern, weight in rules:
+            score += weight * 2 * len(re.findall(pattern, title_l, flags=re.ASCII))
+            score += weight * len(re.findall(pattern, body_l, flags=re.ASCII))
         if score:
             scores[label] = score
     if not scores:

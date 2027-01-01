@@ -91,6 +91,18 @@ class TestCommands(unittest.TestCase):
         self.assertEqual((status, out), (2, ""))
         self.assertIn("cannot write output", err)
 
+    def test_utf8_pipes_are_independent_of_windows_console_encoding(self) -> None:
+        source = "--- a/文件.py\n+++ b/文件.py\n@@ -0,0 +1 @@\n+print('你好')\n"
+        stdin = io.TextIOWrapper(io.BytesIO(source.encode()), encoding="ascii")
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+        with stdin, stdout, patch("sys.stdin", stdin), redirect_stdout(stdout):
+            status = main(["review", "--diff", "-", "--no-ai"])
+            stdout.flush()
+            rendered = stdout.buffer.getvalue().decode()
+        self.assertEqual(status, 0)
+        self.assertIn("文件.py", rendered)
+        self.assertIn("🦅", rendered)
+
     @unittest.skipIf(sys.version_info < (3, 11), "Python 3.10 ignores TOML")
     def test_invalid_configs_report_an_error_without_echoing_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +170,103 @@ class TestCommands(unittest.TestCase):
 
 
 class TestProvider(unittest.TestCase):
+    def test_credentials_in_context_or_removed_lines_prevent_transmission(self) -> None:
+        value = "cred-" + "a" * 28
+        for diff in (
+            SAMPLE,
+            f'-password = "{value}"',
+            f' token = "{value}"',
+            "+-----BEGIN PRIVATE KEY-----",
+            f"+{value}",
+        ):
+            with (
+                self.subTest(diff=diff),
+                patch.dict(os.environ, {"OPENAI_API_KEY": value}, clear=True),
+                patch("urllib.request.urlopen") as send,
+            ):
+                result = ai_review(diff)
+                send.assert_not_called()
+                self.assertIsNone(result.text)
+                self.assertIn("skipped", result.note)
+                self.assertNotIn(value, result.note)
+
+    def test_ignored_files_and_renames_stay_local(self) -> None:
+        cfg = load_config()
+        cfg.ignore_paths = ["private/*"]
+        with (
+            patch("reviewhawk.engine.load_config", return_value=cfg),
+            patch("reviewhawk.engine.ai_review") as review,
+        ):
+            result = analyze(
+                "diff --git a/private/a b/public/a\nrename from private/a\nrename to public/a\n"
+            )
+        review.assert_not_called()
+        self.assertIn("ignored", result.ai.note)
+
+    def test_unsafe_endpoint_falls_back_before_network_io(self) -> None:
+        for url in (
+            "invalid",
+            "http://example.com/v1",
+            "https://user:pass@example.com/v1",
+            "https://host/v1?api_key=private",
+            "file:///tmp",
+            "https://",
+            "https://host/#x",
+        ):
+            with (
+                self.subTest(url=url),
+                patch.dict(
+                    os.environ, {"OPENAI_API_KEY": "only-test", "OPENAI_BASE_URL": url}, clear=True
+                ),
+                patch("urllib.request.urlopen") as send,
+            ):
+                result = ai_review("ordinary input")
+                send.assert_not_called()
+                self.assertIsNone(result.text)
+                self.assertNotIn("private", result.note)
+                self.assertIn("falling back", result.note)
+
+    def test_bounded_payload_credentials_and_response(self) -> None:
+        key = "provider-test-only"
+        env = {"OPENAI_API_KEY": key, "OPENAI_BASE_URL": "http://127.0.0.1:9000/v1/"}
+        reply = json.dumps({"choices": [{"message": {"content": f"result {key}"}}]}).encode()
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch("urllib.request.urlopen", return_value=io.BytesIO(reply)) as send,
+        ):
+            result = ai_review("+ok\n" * 15_000 + "cut off", timeout=8)
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "http://127.0.0.1:9000/v1/chat/completions")
+        self.assertEqual(send.call_args.kwargs["timeout"], 8)
+        self.assertNotIn("Authorization", request.headers)
+        self.assertEqual(request.unredirected_hdrs["Authorization"], "Bearer " + key)
+        message = json.loads(request.data)["messages"][1]["content"]
+        self.assertTrue(message.endswith("+ok\n" * 15_000))
+        self.assertNotIn("cut off", message)
+        self.assertNotIn(key, result.text or "")
+        self.assertIn("truncated", result.note)
+
+    def test_does_not_send_a_partial_last_line(self) -> None:
+        with (
+            patch.dict(os.environ, {"OPENAI_API_KEY": "only-test"}, clear=True),
+            patch("urllib.request.urlopen") as send,
+        ):
+            result = ai_review("x" * 60_001)
+        send.assert_not_called()
+        self.assertIn("skipped", result.note)
+
+    def test_oversized_or_recursive_response_stays_off_the_report(self) -> None:
+        for body in (b"[" * 5000 + b"]" * 5000, b"x" * (1_048_576 + 1024)):
+            stream = io.BytesIO(body)
+            with (
+                patch.dict(os.environ, {"OPENAI_API_KEY": "test-only"}, clear=True),
+                patch("urllib.request.urlopen", return_value=stream),
+            ):
+                result = ai_review("normal")
+            self.assertIsNone(result.text)
+            self.assertIn("falling back", result.note)
+            self.assertTrue(stream.closed)
+
     def test_empty_and_malformed_provider_replies(self) -> None:
         for body in [
             b"{",
@@ -243,9 +352,29 @@ class TestAction(unittest.TestCase):
         stderr = io.StringIO()
         with (
             patch.dict(os.environ, {}, clear=True),
+            patch.dict(sys.modules),
             redirect_stderr(stderr),
             self.assertRaises(SystemExit) as raised,
         ):
+            sys.modules.pop("reviewhawk.action", None)
             runpy.run_module("reviewhawk.action", run_name="__main__")
         self.assertEqual(raised.exception.code, 2)
         self.assertIn("REVIEW_DIR", stderr.getvalue())
+
+    def test_entry_point_writes_outputs_before_exiting_at_threshold(self) -> None:
+        env = {
+            "REVIEW_DIR": str(self.directory),
+            "GITHUB_WORKSPACE": str(self.directory),
+            "REVIEW_CONFIG": "",
+            "REVIEW_FAIL_ON": "medium",
+            "GITHUB_OUTPUT": str(self.output),
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.dict(sys.modules),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            sys.modules.pop("reviewhawk.action", None)
+            runpy.run_module("reviewhawk.action", run_name="__main__")
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn("risk-points=73", self.output.read_text(encoding="utf-8"))
