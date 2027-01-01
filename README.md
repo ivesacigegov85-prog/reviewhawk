@@ -10,6 +10,7 @@
 
 [Try it locally](#local-cli) · [GitHub Actions](#github-actions) · [中文](README.zh-CN.md)
 
+[Download v0.2.0](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.2.0) ·
 [Release quality checks](docs/quality.md) · [Sample PR report](examples/sample-report.md)
 
 **v0.2.0 verification** · Pylint 10/10 · 100% statement and branch coverage · Python 3.10–3.15.
@@ -41,7 +42,7 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: ivesacigegov85-prog/reviewhawk@v0.1.1
+      - uses: ivesacigegov85-prog/reviewhawk@v0.2.0
         id: review
         with:
           fail-on: never
@@ -55,7 +56,8 @@ jobs:
 The Action exposes `report-path`, `risk` and `labels`. Version 0.2.0 also exposes
 `json-path`, `sarif-path` and `risk-points`. It leaves posting to the workflow.
 For a single updated comment and label automation, see the
-[write-enabled example](examples/reviewhawk.yml). Read [the permissions guide](docs/usage.md#run-on-github)
+[write-enabled example](examples/reviewhawk.yml), pinned to the full v0.2.0 commit.
+Read [the permissions guide](docs/usage.md#run-on-github)
 before enabling it.
 
 ## Local CLI

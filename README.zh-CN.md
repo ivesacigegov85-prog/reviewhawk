@@ -13,6 +13,7 @@
 
 **v0.2.0 质量验证** · Pylint 10/10 · 语句覆盖率 100% · 分支覆盖率 100% · 支持 Python 3.10–3.15。
 
+[下载 v0.2.0](https://github.com/ivesacigegov85-prog/reviewhawk/releases/tag/v0.2.0) ·
 [质量实测与复现方法](docs/quality.md) · [示例审查报告](examples/sample-report.md) · [English](README.md)
 
 **如何看分数**　项目质量指标越高越好。PR 报告中的风险分按发现的问题累加，越低越好，
@@ -64,13 +65,15 @@ python -m reviewhawk triage --title "保存时崩溃" --format json
 ## GitHub Action
 
 从 [Marketplace](https://github.com/marketplace/actions/reviewhawk-pr-review) 查看已发布版本。
+只需查看审查结果时，可使用[只读工作流](README.md#github-actions)，在 Actions 任务摘要中阅读报告。
+如需自动评论和打标签，下面的示例已固定到 v0.2.0 对应的完整提交哈希。
 把 [`examples/reviewhawk.yml`](examples/reviewhawk.yml) 复制到你仓库的
 `.github/workflows/reviewhawk.yml`。它会在每个 PR 上运行，发布（或更新）
 一条 ReviewHawk 评论，并打上建议标签。
 
 所需权限：`contents: read`、`pull-requests: write`。
 
-来自 Fork 或 Dependabot 的 PR 仅显示摘要。只读用法见 [英文快速开始](README.md#github-actions)。
+来自 Fork 或 Dependabot 的 PR 仅在任务摘要中显示报告。
 如需启用 AI，先阅读 [安全说明](SECURITY.md)，为可信内容配置 `OPENAI_API_KEY` 仓库密钥，
 再启用示例中的 `openai-api-key` 输入。v0.2.0 对每份 diff 最多请求一次。
 

@@ -21,17 +21,17 @@ jobs:
       # No PR checkout or installation of the contributor's code is needed.
       - name: Review the diff
         id: reviewhawk
-        uses: ivesacigegov85-prog/reviewhawk@v0.1.1
+        uses: ivesacigegov85-prog/reviewhawk@7107ae206030d4aa782e0e7b2cf3d2e38f2077dd # v0.2.0
         with:
           fail-on: never
           # Optional for trusted diffs only. See SECURITY.md before enabling.
           # openai-api-key: ${{ secrets.OPENAI_API_KEY }}
 
-      - name: Summarize risk
+      - name: Show the review in the job summary
+        if: always() && steps.reviewhawk.outputs.report-path != ''
         env:
-          RISK: ${{ steps.reviewhawk.outputs.risk }}
-          LABELS: ${{ steps.reviewhawk.outputs.labels }}
-        run: printf 'ReviewHawk risk **%s** · %s\n' "$RISK" "$LABELS" >> "$GITHUB_STEP_SUMMARY"
+          REPORT: ${{ steps.reviewhawk.outputs.report-path }}
+        run: cat "$REPORT" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Maintain one bot comment
         if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
