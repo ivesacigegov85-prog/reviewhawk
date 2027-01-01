@@ -72,6 +72,81 @@ class TestChecks(unittest.TestCase):
         ids = check_ids(diff_for("tests/test_a.py", ["def test_a(): pass"], deleted=True))
         self.assertIn("deleted-tests", ids)
 
+    def test_deleting_the_only_test_does_not_cover_a_source_change(self):
+        text = diff_for("src/a.py", ["a = 1"]) + diff_for("test/a.py", ["old"], deleted=True)
+        self.assertEqual(check_ids(text), ["missing-tests", "deleted-tests"])
+
+    def test_test_directories_and_case_insensitive_source_extensions(self):
+        for path in ("test/api.ts", "__tests__/api.ts", "lib/__tests__/api.ts", "a_test.go"):
+            with self.subTest(path=path):
+                self.assertNotIn("missing-tests", check_ids(diff_for(path, ["ok"])))
+        self.assertEqual(check_ids(diff_for("lib/main.PY", ["ok"])), ["missing-tests"])
+        self.assertEqual(check_ids(diff_for("lib/main.py", ["old"], deleted=True)), [])
+
+    def test_no_debug_warning_for_commented_diagnostics(self):
+        comments = ["// console.log(x)", "# breakpoint()", "  // debugger;", "# pdb.set_trace()"]
+        self.assertEqual(check_ids(diff_for("docs/sample.txt", comments)), [])
+
+    def test_placeholder_is_scoped_to_one_value(self):
+        value = "aBcd1234" * 3
+        for line in (
+            f'password = "{value}"  # example of a bad practice',
+            f'token = "your_token"; password = "{value}"',
+            f'{{"api_key": "{value}"}}',
+            f"const token = 'ghp_{value}{value}'",
+            f"key = 'sk-proj-{value}'",
+            f"prefix = 'github_pat_{value}{value}'",
+            f"sample = 'AKIA{value.upper()[:16]}'",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(check_ids(diff_for("settings.json", [line])), ["possible-secret"])
+
+    def test_placeholder_and_indirection_near_misses(self):
+        lines = [
+            'password = "changeme"',
+            'token = "xxxxxxxxxxxxxxxx"',
+            'api_key = "example-key"',
+            '"access_token": "${ACCESS_TOKEN}"',
+            'secret = os.environ["MY_SECRET"]',
+            'password = "short"',
+        ]
+        self.assertEqual(check_ids(diff_for("settings.json", lines)), [])
+
+    def test_all_rules_can_be_disabled(self):
+        config = Config(
+            disabled_checks={
+                "todo-marker",
+                "debug-print",
+                "long-line",
+                "possible-secret",
+                "binary-file",
+                "deleted-tests",
+                "missing-tests",
+                "large-pr",
+            },
+            max_line_length=1,
+            large_pr_lines=1,
+        )
+        text = (
+            diff_for("src/a.py", ['password = "abc123456"', "print(1) # TODO"])
+            + diff_for("tests/test_a.py", ["old"], deleted=True)
+            + "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n"
+        )
+        self.assertEqual(check_ids(text, config), [])
+
+    def test_size_threshold_uses_active_files_in_both_directions(self):
+        cfg = Config(max_line_length=3, large_pr_lines=2, ignore_paths=["vendor/*"])
+        text = (
+            diff_for("vendor/a.py", ["print(1)", "bad"])
+            + diff_for("old.txt", ["old"], deleted=True)
+            + diff_for("data.txt", ["abc"])
+        )
+        self.assertEqual(check_ids(text, cfg), [])
+        self.assertEqual(
+            check_ids(text + diff_for("b.txt", ["abcd"]), cfg), ["long-line", "large-pr"]
+        )
+
     def test_disabled_check_and_ignore_path(self):
         cfg = Config(disabled_checks={"todo-marker"}, ignore_paths=["vendor/*"])
         ids = check_ids(diff_for("src/a.py", ["# TODO x"]), cfg)

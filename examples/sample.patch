@@ -1,17 +1,17 @@
 diff --git a/src/auth.py b/src/auth.py
 --- a/src/auth.py
 +++ b/src/auth.py
-@@ -10,6 +10,10 @@ def login(user):
+@@ -10,2 +10,6 @@ def login(user):
      session = create_session(user)
 +    # TODO: add rate limiting before launch
 +    print("debug: user logged in", user.id)
 +    api_key = "sk-live-1234567890abcdefghij"
-+    return session
++    session.touch()
      return session
 diff --git a/README.md b/README.md
 --- a/README.md
 +++ b/README.md
-@@ -1,3 +1,4 @@
+@@ -1 +1,3 @@
  # Demo project
 +
 +Now with authentication support.

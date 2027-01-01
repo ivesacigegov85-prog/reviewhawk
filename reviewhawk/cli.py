@@ -95,6 +95,4 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "review":
         return _cmd_review(args)
-    if args.command == "triage":
-        return _cmd_triage(args)
-    return 2  # pragma: no cover - argparse enforces subcommands
+    return _cmd_triage(args)

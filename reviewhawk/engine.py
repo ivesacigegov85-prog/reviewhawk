@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .ai import AIReview, ai_review
 from .checks import Finding, run_checks
-from .config import load_config
+from .config import ConfigError, load_config
 from .diff import FileDiff, parse_unified_diff
 from .labels import suggest_labels
 from .report import render_json, render_markdown
@@ -41,7 +41,9 @@ class Review:
 def analyze(diff_text: str, config_path: str | Path | None = None, no_ai: bool = False) -> Review:
     try:
         config = load_config(config_path)
-    except (OSError, ValueError, TypeError, OverflowError) as exc:
+    except ConfigError as exc:
+        raise ReviewError(f"cannot read config: {exc}") from exc
+    except (OSError, ValueError, RecursionError) as exc:
         # An invalid TOML value may include private data. Keep it out of job logs.
         raise ReviewError(f"cannot read config ({type(exc).__name__})") from exc
 

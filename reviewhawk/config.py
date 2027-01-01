@@ -24,6 +24,10 @@ DEFAULT_LABELS = {
 }
 
 
+class ConfigError(ValueError):
+    """A validation error that names the field without revealing its value."""
+
+
 @dataclass
 class Config:
     """ReviewHawk settings with sensible defaults."""
@@ -35,7 +39,7 @@ class Config:
     labels: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_LABELS))
 
     def is_ignored(self, path: str) -> bool:
-        return any(fnmatch.fnmatch(path, pat) for pat in self.ignore_paths)
+        return any(fnmatch.fnmatchcase(path, pat) for pat in self.ignore_paths)
 
     def check_enabled(self, check_id: str) -> bool:
         return check_id not in self.disabled_checks
@@ -54,22 +58,32 @@ def load_config(path: str | Path | None = None) -> Config:
         data = tomllib.load(fh)
     section = data.get("reviewhawk", data)
     if not isinstance(section, dict):
-        raise ValueError("reviewhawk must be a TOML table")
+        raise ConfigError("reviewhawk must be a TOML table")
+    for name in ("max_line_length", "large_pr_lines"):
+        if name in section:
+            value = section[name]
+            if type(value) is not int or value < 0:
+                raise ConfigError(f"{name} must be a non-negative integer")
+            setattr(cfg, name, value)
     for name in ("ignore_paths", "disabled_checks"):
-        if name in section and not isinstance(section[name], list):
-            raise ValueError(f"{name} must be a TOML array")
-    if "max_line_length" in section:
-        cfg.max_line_length = int(section["max_line_length"])
-    if "large_pr_lines" in section:
-        cfg.large_pr_lines = int(section["large_pr_lines"])
-    if "ignore_paths" in section:
-        cfg.ignore_paths = [str(p) for p in section["ignore_paths"]]
-    if "disabled_checks" in section:
-        cfg.disabled_checks = {str(c) for c in section["disabled_checks"]}
+        items = section.get(name, [])
+        if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):
+            raise ConfigError(f"{name} must be an array of non-empty strings")
+    cfg.ignore_paths = section.get("ignore_paths", [])
+    cfg.disabled_checks = set(section.get("disabled_checks", []))
     labels = section.get("labels", {})
     if not isinstance(labels, dict):
-        raise ValueError("labels must be a TOML table")
+        raise ConfigError("labels must be a TOML table")
     for key, value in labels.items():
         if key in cfg.labels:
-            cfg.labels[key] = str(value)
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or not value.isprintable()
+                or "," in value
+            ):
+                raise ConfigError(
+                    f"labels.{key} must be a non-empty printable string without commas"
+                )
+            cfg.labels[key] = value
     return cfg

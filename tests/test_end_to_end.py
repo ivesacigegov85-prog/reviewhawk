@@ -38,6 +38,11 @@ def invoke(*args: str, stdin: str = "") -> tuple[int, str, str]:
 
 
 class TestCommands(unittest.TestCase):
+    def test_importing_entry_point_does_not_run_the_cli(self) -> None:
+        with patch("reviewhawk.cli.main") as command:
+            runpy.run_module("reviewhawk.__main__", run_name="imported_main")
+        command.assert_not_called()
+
     def test_module_entry_point(self) -> None:
         out = io.StringIO()
         with (
@@ -96,6 +101,15 @@ class TestCommands(unittest.TestCase):
                 "labels = 1",
                 'ignore_paths = "*.py"',
                 'large_pr_lines = "private"',
+                "max_line_length = true",
+                "large_pr_lines = -1",
+                "max_line_length = 120.5",
+                'disabled_checks = ["long-line", false]',
+                'ignore_paths = [""]',
+                "[labels]\nsize_s = 7",
+                '[labels]\nsize_s = "small,other"',
+                '[labels]\nsize_s = "  "',
+                '[labels]\nsize_s = "bad\\tname"',
             ):
                 with self.subTest(value=value):
                     path.write_text(value, encoding="utf-8")
@@ -115,8 +129,18 @@ class TestCommands(unittest.TestCase):
         self.assertNotIn("unknown", config.labels)
 
     def test_python_310_defaults(self) -> None:
-        with patch("reviewhawk.config.tomllib", None):
-            self.assertEqual(load_config(EXAMPLES / "reviewhawk.toml").ignore_paths, [])
+        with patch.dict(sys.modules, {"tomllib": None}):
+            module = runpy.run_path(str(EXAMPLES.parent / "reviewhawk" / "config.py"))
+            self.assertEqual(module["load_config"](EXAMPLES / "reviewhawk.toml").ignore_paths, [])
+
+    def test_empty_label_list_and_case_sensitive_ignores(self) -> None:
+        result = analyze(SAMPLE, no_ai=True)
+        result.labels.clear()
+        self.assertNotIn("Suggested labels", result.render("markdown"))
+        cfg = load_config()
+        cfg.ignore_paths = ["vendor/*"]
+        self.assertTrue(cfg.is_ignored("vendor/X.py"))
+        self.assertFalse(cfg.is_ignored("Vendor/X.py"))
 
     def test_plain_diff_and_binary_and_disabled_rules(self) -> None:
         files = parse_unified_diff("--- old.py\n+++ new.py\n@@ -1 +1 @@\n-1\n+2")
@@ -189,6 +213,15 @@ class TestAction(unittest.TestCase):
         for config, fail_on in (("", "bad"), ("../config.toml", "never")):
             with self.subTest(config=config), self.assertRaises(ReviewError):
                 run(self.directory, self.directory, config, fail_on, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_report_path_must_be_single_line(self) -> None:
+        with (
+            patch.object(Path, "read_text", return_value=SAMPLE),
+            patch.dict(os.environ, {"OPENAI_API_KEY": ""}),
+            self.assertRaisesRegex(ReviewError, "single-line"),
+        ):
+            run(self.directory / "bad\npath", self.directory, "", "never", self.output)
         self.assertFalse(self.output.exists())
 
     @unittest.skipIf(sys.version_info < (3, 11), "Python 3.10 ignores TOML")
